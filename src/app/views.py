@@ -41,27 +41,65 @@ def tela_inicio(banco, ir_para) -> ft.Column:
             size=15,
         ),
         ft.Container(height=8),
-        ft.Card(
-            content=ft.Container(
-                padding=16,
-                content=ft.Row(
-                    controls=[
-                        ft.Icon(ft.Icons.CHECK_CIRCLE, size=32),
-                        ft.Column(
+        # No tablet (em pé ou deitado) os cartões ficam lado a lado;
+        # no celular, um embaixo do outro.
+        ft.ResponsiveRow(
+            controls=[
+                ft.Card(
+                    col={"xs": 12, "md": 6},
+                    content=ft.Container(
+                        padding=16,
+                        content=ft.Row(
                             controls=[
-                                ft.Text(
-                                    f"{pendentes} tarefa(s) pendente(s)",
-                                    size=16,
-                                    weight=ft.FontWeight.BOLD,
+                                ft.Icon(ft.Icons.CHECK_CIRCLE, size=32),
+                                ft.Column(
+                                    controls=[
+                                        ft.Text(
+                                            f"{pendentes} tarefa(s) pendente(s)",
+                                            size=16,
+                                            weight=ft.FontWeight.BOLD,
+                                        ),
+                                        ft.Text(
+                                            "Toque em Tarefas para organizar o dia.",
+                                            size=13,
+                                        ),
+                                    ],
+                                    spacing=2,
                                 ),
-                                ft.Text("Toque em Tarefas para organizar o dia.", size=13),
                             ],
-                            spacing=2,
+                            spacing=12,
                         ),
-                    ],
-                    spacing=12,
+                    ),
                 ),
-            )
+                ft.Card(
+                    col={"xs": 12, "md": 6},
+                    content=ft.Container(
+                        padding=16,
+                        content=ft.Row(
+                            controls=[
+                                ft.Icon(ft.Icons.EVENT, size=32),
+                                ft.Column(
+                                    controls=[
+                                        ft.Text(
+                                            f"{len(proximos)} compromisso(s) próximo(s)",
+                                            size=16,
+                                            weight=ft.FontWeight.BOLD,
+                                        ),
+                                        ft.Text(
+                                            "Veja os detalhes no Calendário.",
+                                            size=13,
+                                        ),
+                                    ],
+                                    spacing=2,
+                                ),
+                            ],
+                            spacing=12,
+                        ),
+                    ),
+                ),
+            ],
+            spacing=12,
+            run_spacing=12,
         ),
         ft.Text("Próximos compromissos", size=18, weight=ft.FontWeight.BOLD),
     ]
@@ -196,13 +234,12 @@ def tela_objetivos(banco, atualizar) -> ft.Column:
         "medio": "Médio prazo (meses)",
         "longo": "Longo prazo (anos)",
     }
+    secoes = []
     for chave, rotulo in rotulos.items():
         objetivos = banco.listar_objetivos(chave)
-        controles.append(
-            ft.Text(rotulo, size=18, weight=ft.FontWeight.BOLD)
-        )
+        secao = [ft.Text(rotulo, size=18, weight=ft.FontWeight.BOLD)]
         if not objetivos:
-            controles.append(vazio("Nenhum objetivo aqui ainda."))
+            secao.append(vazio("Nenhum objetivo aqui ainda."))
         for objetivo in objetivos:
             concluido = bool(objetivo["concluido"])
 
@@ -214,7 +251,7 @@ def tela_objetivos(banco, atualizar) -> ft.Column:
                 banco.excluir_objetivo(oid)
                 atualizar()
 
-            controles.append(
+            secao.append(
                 ft.Row(
                     controls=[
                         ft.Checkbox(value=concluido, on_change=alternar),
@@ -238,6 +275,22 @@ def tela_objetivos(banco, atualizar) -> ft.Column:
                     ]
                 )
             )
+        secoes.append(
+            ft.Column(
+                col={"xs": 12, "md": 6, "lg": 4},
+                controls=secao,
+                spacing=8,
+            )
+        )
+    # Curto/médio/longo lado a lado no tablet deitado; empilhados no celular.
+    controles.append(
+        ft.ResponsiveRow(
+            controls=secoes,
+            spacing=16,
+            run_spacing=16,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
+    )
     return ft.Column(controls=controles, spacing=10, scroll=ft.ScrollMode.AUTO)
 
 
@@ -281,13 +334,15 @@ def tela_notas(page, banco, atualizar) -> ft.Column:
     notas = banco.listar_notas()
     if not notas:
         controles.append(vazio("Nenhuma nota ainda. Crie a primeira."))
+    cartoes = []
     for nota in notas:
         def excluir(e, nid=nota["id"]):
             banco.excluir_nota(nid)
             atualizar()
 
-        controles.append(
+        cartoes.append(
             ft.Card(
+                col={"xs": 12, "md": 6},
                 content=ft.Container(
                     padding=12,
                     content=ft.Row(
@@ -314,6 +369,11 @@ def tela_notas(page, banco, atualizar) -> ft.Column:
                     ),
                 )
             )
+        )
+    if cartoes:
+        # 2 colunas no tablet (vertical e horizontal), 1 no celular.
+        controles.append(
+            ft.ResponsiveRow(controls=cartoes, spacing=10, run_spacing=10)
         )
     return ft.Column(controls=controles, spacing=10, scroll=ft.ScrollMode.AUTO)
 
@@ -448,7 +508,8 @@ def tela_calendario(page, banco, atualizar) -> ft.Column:
             desenhar()
             page.update()
 
-        area.controls.append(
+        grade = []
+        grade.append(
             ft.Row(
                 controls=[
                     ft.IconButton(ft.Icons.CHEVRON_LEFT, on_click=lambda e: mudar_mes(-1)),
@@ -463,7 +524,7 @@ def tela_calendario(page, banco, atualizar) -> ft.Column:
                 ]
             )
         )
-        area.controls.append(
+        grade.append(
             ft.Row(
                 controls=[
                     ft.Text(d, expand=True, text_align=ft.TextAlign.CENTER, size=12,
@@ -493,10 +554,10 @@ def tela_calendario(page, banco, atualizar) -> ft.Column:
                     ),
                 )
                 celulas.append(botao)
-            area.controls.append(ft.Row(controls=celulas))
+            grade.append(ft.Row(controls=celulas))
 
-        area.controls.append(ft.Divider())
-        area.controls.append(
+        compromissos = []
+        compromissos.append(
             ft.Text(
                 f"Compromissos de {selecionado.day:02d}/{selecionado.month:02d}/{selecionado.year}",
                 size=17,
@@ -505,9 +566,9 @@ def tela_calendario(page, banco, atualizar) -> ft.Column:
         )
         eventos = banco.listar_eventos_do_dia(selecionado)
         if not eventos:
-            area.controls.append(vazio("Nada marcado neste dia."))
+            compromissos.append(vazio("Nada marcado neste dia."))
         for evento in eventos:
-            area.controls.append(
+            compromissos.append(
                 ft.Row(
                     controls=[
                         ft.Icon(ft.Icons.EVENT),
@@ -537,13 +598,29 @@ def tela_calendario(page, banco, atualizar) -> ft.Column:
                 desenhar()
                 page.update()
 
-        area.controls.append(
+        compromissos.append(
             ft.Row(
                 controls=[
                     campo_titulo,
                     campo_hora,
                     ft.FilledButton("Adicionar", icon=ft.Icons.ADD, on_click=adicionar),
                 ]
+            )
+        )
+
+        # Tablet deitado: calendário à esquerda, compromissos à direita.
+        # Celular/tablet em pé: um embaixo do outro.
+        area.controls.append(
+            ft.ResponsiveRow(
+                controls=[
+                    ft.Column(col={"xs": 12, "lg": 7}, controls=grade, spacing=6),
+                    ft.Column(
+                        col={"xs": 12, "lg": 5}, controls=compromissos, spacing=10
+                    ),
+                ],
+                spacing=20,
+                run_spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.START,
             )
         )
 
@@ -681,7 +758,7 @@ def tela_pomodoro(page, banco, atualizar) -> ft.Column:
             desenhar()
             page.update()
 
-        seletor.on_change = trocar
+        seletor.on_select = trocar
         controles.append(seletor)
     else:
         controles.append(
@@ -767,7 +844,7 @@ def tela_ia(page, banco, atualizar) -> ft.Column:
             ft.DropdownOption(key=chave, text=rotulo)
             for chave, rotulo in OPCOES_TEMA
         ],
-        on_change=trocar_tema,
+        on_select=trocar_tema,
         expand=True,
     )
 
@@ -821,36 +898,98 @@ def tela_ia(page, banco, atualizar) -> ft.Column:
         page.update()
 
     pergunta_chat.on_submit = conversar
+    # Tablet deitado: configurações à esquerda, IA à direita.
+    # Celular/tablet em pé: tudo empilhado.
     return ft.Column(
         controls=[
             titulo("Assistente de IA"),
-            ft.Text("Configurações", size=18, weight=ft.FontWeight.BOLD),
-            ft.Row(controls=[seletor_tema]),
-            interruptor_notificacoes,
-            ft.Row(controls=[provedor]),
-            ft.Row(controls=[chave]),
-            ft.FilledButton("Salvar configuração", icon=ft.Icons.SAVE,
-                            on_click=salvar_config),
-            ft.Text(
-                "A chave fica guardada só no banco local deste aparelho — "
-                "nunca vai para o código nem para o repositório.",
-                size=12, color=ft.Colors.GREY_600,
+            ft.ResponsiveRow(
+                controls=[
+                    ft.Column(
+                        col={"xs": 12, "lg": 5},
+                        spacing=12,
+                        controls=[
+                            ft.Text("Configurações", size=18,
+                                    weight=ft.FontWeight.BOLD),
+                            ft.Row(controls=[seletor_tema]),
+                            interruptor_notificacoes,
+                            ft.Row(controls=[provedor]),
+                            ft.Row(controls=[chave]),
+                            ft.FilledButton(
+                                "Salvar configuração", icon=ft.Icons.SAVE,
+                                on_click=salvar_config,
+                            ),
+                            ft.Text(
+                                "A chave fica guardada só no banco local "
+                                "deste aparelho — nunca vai para o código "
+                                "nem para o repositório.",
+                                size=12, color=ft.Colors.GREY_600,
+                            ),
+                            ft.Divider(),
+                            ft.Text("Sobre", size=18,
+                                    weight=ft.FontWeight.BOLD),
+                            ft.Text(
+                                "LifeHub — feito por Suricatos Anônimos.",
+                                size=13, color=ft.Colors.GREY_700,
+                            ),
+                            ft.Row(
+                                controls=[
+                                    ft.IconButton(
+                                        ft.Icons.CODE,
+                                        tooltip="GitHub: @suricatosanonimos",
+                                        url="https://github.com/suricatosanonimos",
+                                    ),
+                                    ft.TextButton(
+                                        "GitHub",
+                                        url="https://github.com/suricatosanonimos",
+                                    ),
+                                    ft.IconButton(
+                                        ft.Icons.CAMERA_ALT,
+                                        tooltip="Instagram: @suricatos_anonimos",
+                                        url="https://www.instagram.com/suricatos_anonimos/",
+                                    ),
+                                    ft.TextButton(
+                                        "Instagram",
+                                        url="https://www.instagram.com/suricatos_anonimos/",
+                                    ),
+                                ],
+                                wrap=True,
+                            ),
+                        ],
+                    ),
+                    ft.Column(
+                        col={"xs": 12, "lg": 7},
+                        spacing=12,
+                        controls=[
+                            ft.Text("Gerar flashcards com IA", size=18,
+                                    weight=ft.FontWeight.BOLD),
+                            texto_base,
+                            ft.FilledButton(
+                                "Gerar flashcards",
+                                icon=ft.Icons.AUTO_AWESOME, on_click=gerar,
+                            ),
+                            ft.Divider(),
+                            ft.Text(
+                                "Chat com a IA (ela pode usar suas tarefas, "
+                                "notas, flashcards e calendário)",
+                                size=18, weight=ft.FontWeight.BOLD,
+                            ),
+                            ft.Row(controls=[
+                                pergunta_chat,
+                                ft.FilledButton(
+                                    "Enviar", icon=ft.Icons.SEND,
+                                    on_click=conversar,
+                                ),
+                            ]),
+                            resposta,
+                            status,
+                        ],
+                    ),
+                ],
+                spacing=20,
+                run_spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.START,
             ),
-            ft.Divider(),
-            ft.Text("Gerar flashcards com IA", size=18,
-                    weight=ft.FontWeight.BOLD),
-            texto_base,
-            ft.FilledButton("Gerar flashcards", icon=ft.Icons.AUTO_AWESOME,
-                            on_click=gerar),
-            ft.Divider(),
-            ft.Text("Chat com a IA (ela pode usar suas tarefas, notas, flashcards e calendário)", size=18, weight=ft.FontWeight.BOLD),
-            ft.Row(controls=[
-                pergunta_chat,
-                ft.FilledButton("Enviar", icon=ft.Icons.SEND,
-                                on_click=conversar),
-            ]),
-            resposta,
-            status,
         ],
         spacing=12,
         scroll=ft.ScrollMode.AUTO,
