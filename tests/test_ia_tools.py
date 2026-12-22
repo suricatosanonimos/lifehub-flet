@@ -28,8 +28,10 @@ class TestFerramentas(unittest.TestCase):
             set(self.ferramentas),
             {
                 "criar_tarefa", "listar_tarefas", "criar_nota",
-                "criar_flashcard", "criar_evento", "proximos_eventos",
-                "criar_objetivo", "listar_objetivos",
+                "listar_notas", "criar_flashcard", "criar_baralho",
+                "listar_baralhos", "criar_materia", "listar_materias",
+                "criar_evento", "proximos_eventos", "criar_objetivo",
+                "listar_objetivos", "registrar_habito", "resumo_semana",
             },
         )
         for info in self.ferramentas.values():

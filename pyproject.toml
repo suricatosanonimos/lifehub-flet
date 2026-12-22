@@ -1,11 +1,13 @@
 [project]
 name = "lifehub"
-version = "0.2.0"
-description = "LifeHub em Flet (Python): tarefas, notas, flashcards, calendário e Pomodoro, com SQLite local."
+version = "0.5.0"
+description = "LifeHub em Flet (Python): tarefas, estudos, foco, objetivos e finanças, com SQLite local."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "flet==1.1.4",
+    "flet-notifications==1.1.4",
+    "flet-audio==1.1.4",
 ]
 
 [tool.flet]
@@ -16,3 +18,10 @@ copyright = "Copyright (C) 2026 by Suricatos Anônimos"
 
 [tool.flet.app]
 path = "src"
+
+# Lembretes no horário cravado (fim do Pomodoro, hora da prova).
+# POST_NOTIFICATIONS/VIBRATE/RECEIVE_BOOT_COMPLETED já vêm da extensão
+# flet-notifications; esta é a concessão extra que o usuário libera
+# nas configurações do Android (sem ela, o aviso pode atrasar minutos).
+[tool.flet.android.permission]
+"android.permission.SCHEDULE_EXACT_ALARM" = true

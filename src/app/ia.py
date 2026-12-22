@@ -46,16 +46,25 @@ def _post_json(url: str, corpo: dict, cabecalhos: dict) -> dict:
 def perguntar(provedor: str, chave: str, prompt: str) -> str:
     """Envia um prompt ao provedor escolhido e devolve o texto da resposta."""
     if not chave:
-        raise ErroIA("Cole sua API key nas Configurações da aba IA.")
+        raise ErroIA("Cole sua API key em Mais → Configurações → IA e API.")
+    try:
+        return _perguntar(provedor, chave, prompt)
+    except ErroIA as erro:
+        # A chave nunca aparece em erro/log/tela.
+        raise ErroIA(str(erro).replace(chave, "***")) from None
+
+
+def _perguntar(provedor: str, chave: str, prompt: str) -> str:
     if provedor == "gemini":
+        # Chave no cabeçalho, nunca na URL (não vaza em log de proxy).
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{MODELOS['gemini']}:generateContent?key={chave}"
+            f"{MODELOS['gemini']}:generateContent"
         )
         dados = _post_json(
             url,
             {"contents": [{"parts": [{"text": prompt}]}]},
-            {},
+            {"x-goog-api-key": chave},
         )
         try:
             return dados["candidates"][0]["content"]["parts"][0]["text"]
@@ -100,7 +109,8 @@ def gerar_flashcards(provedor: str, chave: str, texto: str, quantidade: int = 5)
 
 
 def conversar_com_ferramentas(provedor: str, chave: str, mensagem: str,
-                              ferramentas: dict) -> str:
+                              ferramentas: dict,
+                              historico_chat: list | None = None) -> str:
     """Chat com chamadas de ferramenta (estilo MCP) sobre o app.
 
     O modelo recebe o catálogo de ferramentas (nome, descrição e
@@ -115,6 +125,9 @@ def conversar_com_ferramentas(provedor: str, chave: str, mensagem: str,
         f"{', '.join(info['parametros']) or 'nenhum'}"
         for nome, info in ferramentas.items()
     )
+    conversa_anterior = ""
+    for autor, texto in (historico_chat or [])[-8:]:
+        conversa_anterior += f"{autor}: {texto}\n"
     historico = (
         "Você é o assistente do aplicativo LifeHub, em português. "
         "Você pode usar estas ferramentas do app:\n"
@@ -122,7 +135,9 @@ def conversar_com_ferramentas(provedor: str, chave: str, mensagem: str,
         "Se precisar de uma ferramenta, responda SOMENTE com um JSON "
         '{"ferramenta": "nome", "argumentos": {...}}. '
         "Se não precisar, responda normalmente em português.\n\n"
-        f"Usuário: {mensagem}"
+        + (f"Conversa até aqui:\n{conversa_anterior}\n"
+           if conversa_anterior else "")
+        + f"Usuário: {mensagem}"
     )
     for _ in range(4):  # no máximo 4 chamadas de ferramenta por conversa
         resposta = perguntar(provedor, chave, historico)
@@ -150,3 +165,19 @@ def conversar_com_ferramentas(provedor: str, chave: str, mensagem: str,
             "ferramenta em JSON se ainda precisar."
         )
     return "Não consegui concluir o pedido. Tente de novo, por favor."
+
+
+def gerar_resumo(provedor: str, chave: str, texto: str) -> tuple:
+    """Nota-resumo a partir de um texto/tema. Devolve (titulo, corpo_md)."""
+    prompt = (
+        "Crie uma nota de estudo em português (Markdown leve) a partir "
+        "do texto/tema abaixo, com as seções: ## Resumo, ## Conceitos "
+        "importantes (lista), ## Exemplos, ## Para revisar (perguntas "
+        "curtas). Na PRIMEIRA linha, escreva só o título da nota, sem "
+        f"#.\n\nTexto/tema:\n{texto}"
+    )
+    resposta = perguntar(provedor, chave, prompt).strip()
+    linhas = resposta.splitlines()
+    titulo = linhas[0].strip().lstrip("#").strip() if linhas else "Resumo"
+    corpo = "\n".join(linhas[1:]).strip()
+    return (titulo[:120] or "Resumo da IA", corpo or resposta)

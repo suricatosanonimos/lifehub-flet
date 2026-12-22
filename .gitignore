@@ -6,3 +6,5 @@ dist/
 *.egg-info/
 *.db
 .flet/
+*.db-wal
+*.db-shm

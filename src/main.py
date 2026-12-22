@@ -1,26 +1,27 @@
-"""LifeHub em Flet (Python) — tarefas, notas, flashcards e calendário.
+"""LifeHub em Flet (Python) — reforma completa (fases 1–3).
 
-Dados salvos em SQLite local (ver app/db.py).
+Navegação: barra inferior com 5 destinos (Hoje · Tarefas · Estudar ·
+Vida · Mais) no vertical; rail lateral no horizontal/tablet largo.
+Sub-telas empilham com voltar visível (pilha simples em app/layout.py).
+SafeArea mantém o cabeçalho abaixo da barra de status. Dados em
+SQLite local (app/db.py); notificações nativas no Android via
+flet-notifications, SnackBar como reserva (app/notificacoes.py).
+
 Rodar no navegador/Codespace:  python main.py   (porta 8550)
 Build Android:                  flet build apk
 """
 
+import threading
+import time
+
 import flet as ft
 
+from app import agenda, busca, componentes as comp
+from app import hoje as mod_hoje
+from app import layout, tarefas as mod_tarefas, telas, tema, vida, views
+from app.audio import ServicoAudio
 from app.db import Banco
-from app import layout, tema, views
-
-ABAS = [
-    (ft.Icons.HOME, "Início"),
-    (ft.Icons.CHECK_CIRCLE, "Tarefas"),
-    (ft.Icons.FLAG, "Objetivos"),
-    (ft.Icons.NOTE, "Notas"),
-    (ft.Icons.SCHOOL, "Flashcards"),
-    (ft.Icons.CALENDAR_MONTH, "Calendário"),
-    (ft.Icons.TIMER, "Pomodoro"),
-    (ft.Icons.SMART_TOY, "IA"),
-]
-
+from app.notificacoes import ServicoNotificacoes
 
 MODOS_TEMA = {
     "sistema": ft.ThemeMode.SYSTEM,
@@ -28,22 +29,32 @@ MODOS_TEMA = {
     "escuro": ft.ThemeMode.DARK,
 }
 
+TITULOS = {
+    "flashcards": "Flashcards", "pomodoro": "Pomodoro", "notas": "Notas",
+    "materias": "Matérias e idiomas", "objetivos": "Objetivos",
+    "habitos": "Hábitos", "financas": "Finanças", "humor": "Humor",
+    "aniversarios": "Aniversários", "vencimentos": "Vencimentos",
+    "calendario": "Calendário", "ia": "Assistente de IA",
+    "configuracoes": "Configurações", "config_aparencia": "Aparência",
+    "config_notificacoes": "Notificações", "config_ia": "IA e API",
+    "config_dados": "Dados e backup", "config_sobre": "Sobre",
+    "config_permissoes": "Permissões", "apresentacao": "Apresentação",
+    "busca": "Buscar", "config_hoje": "Hoje e clima",
+}
+
 
 def main(page: ft.Page):
     banco = Banco()
+    estado = layout.EstadoApp()
+    servico = ServicoNotificacoes(page, banco, comp.notificar)
+    audio = ServicoAudio(page, banco)  # sino/ruído do foco (flet-audio)
+
     page.title = "LifeHub"
-    # Tema escolhido nas Configurações (claro/escuro/sistema), salvo no SQLite.
     page.theme_mode = MODOS_TEMA[banco.obter_tema()]
-    # Otimizado para Android: celular e tablet (ex.: MatePad SE ~10,4").
-    # No tablet o conteúdo usa até 900px de largura, centralizado;
-    # no celular ocupa a tela toda. Alvos de toque grandes via tema.
-    page.padding = 16
     page.theme = tema.construir_tema(escuro=False)
     page.dark_theme = tema.construir_tema(escuro=True)
+    page.padding = 0  # respiro interno fica no conteúdo, dentro da SafeArea
 
-    # Orientação livre no Android: vertical e horizontal, sem trava.
-    # (No pyproject não há nenhuma trava de retrato; aqui liberamos as
-    # quatro orientações explicitamente — fullUser no Android.)
     async def liberar_orientacoes():
         try:
             await page.set_allowed_device_orientations(
@@ -58,32 +69,165 @@ def main(page: ft.Page):
             pass  # web/desktop: orientação é do sistema
 
     page.run_task(liberar_orientacoes)
+    if servico.nativo:
+        page.run_task(servico.inicializar)
 
-    conteudo = ft.Container(expand=True, alignment=ft.Alignment.TOP_CENTER)
-    estado = {"aba": 0}
+    # Primeiro uso: onboarding acolhedor (pular a qualquer hora).
+    if banco.obter_config(telas.CHAVE_ONBOARDING, "") != "1":
+        estado.onboarding_passo = 0
 
-    # Navegação lateral para tablet deitado / tela larga; barra inferior
-    # no celular e no tablet em pé. As duas apontam para mostrar().
+    area = ft.Container(expand=True, alignment=ft.Alignment.TOP_CENTER,
+                        padding=16)
+    destinos = layout.DESTINOS
+
+    def indice_destino(chave: str) -> int:
+        destino = layout.DESTINO_DA_ROTA.get(chave, "hoje")
+        return layout.CHAVES_DESTINOS.index(destino)
+
+    def construir_rota(chave: str):
+        navegar = lambda rota: abrir(rota)  # noqa: E731
+        atualizar = lambda: mostrar()  # noqa: E731
+        if chave == "hoje":
+            return mod_hoje.tela_hoje(page, banco, navegar, atualizar,
+                                      servico, estado)
+        if chave == "tarefas":
+            return mod_tarefas.tela_tarefas(
+                page, banco, atualizar, servico, estado.tarefas, navegar)
+        if chave == "busca":
+            return busca.tela_busca(page, banco, navegar, estado.busca,
+                                    estado)
+        if chave == "estudar":
+            return telas.tela_estudar(page, banco, navegar)
+        if chave == "vida":
+            return telas.tela_vida(page, banco, navegar)
+        if chave == "mais":
+            return telas.tela_mais(page, banco, navegar)
+        if chave == "flashcards":
+            return views.tela_flashcards(
+                page, banco, atualizar, estado.flashcards, navegar)
+        if chave == "pomodoro":
+            return views.tela_pomodoro(
+                page, banco, atualizar, servico, estado.pomodoro,
+                audio, navegar)
+        if chave == "notas":
+            return views.tela_notas(page, banco, atualizar,
+                                    estado.notas, navegar)
+        if chave == "materias":
+            return telas.tela_materias(page, banco, atualizar, navegar,
+                                       estado.materias, estado)
+        if chave == "objetivos":
+            return vida.tela_objetivos(page, banco, atualizar, navegar)
+        if chave == "calendario":
+            return agenda.tela_agenda(
+                page, banco, atualizar, servico, estado.calendario,
+                navegar)
+        if chave == "ia":
+            return views.tela_ia(page, banco, atualizar, navegar,
+                                 estado.ia)
+        if chave == "configuracoes":
+            return telas.tela_configuracoes(page, banco, navegar)
+        if chave == "config_hoje":
+            return telas.tela_config_hoje(page, banco, atualizar)
+        if chave == "config_aparencia":
+            return telas.tela_config_aparencia(page, banco, atualizar)
+        if chave == "config_notificacoes":
+            return telas.tela_config_notificacoes(
+                page, banco, atualizar, servico)
+        if chave == "config_ia":
+            return telas.tela_config_ia(page, banco, atualizar)
+        if chave == "config_dados":
+            return telas.tela_config_dados(page, banco, atualizar, servico)
+        if chave == "config_permissoes":
+            return telas.tela_config_permissoes(page, banco, navegar,
+                                                servico)
+        if chave == "config_sobre":
+            return telas.tela_config_sobre(page, banco)
+        if chave == "habitos":
+            return vida.tela_habitos(page, banco, atualizar, servico)
+        if chave == "financas":
+            return vida.tela_financas(page, banco, atualizar,
+                                      estado.financas, navegar)
+        if chave == "humor":
+            return vida.tela_humor(page, banco, atualizar, estado.humor)
+        if chave == "aniversarios":
+            return vida.tela_aniversarios(page, banco, atualizar, servico)
+        if chave == "vencimentos":
+            return vida.tela_vencimentos(page, banco, atualizar, servico)
+        return mod_hoje.tela_hoje(page, banco, navegar, atualizar,
+                                  servico, estado)
+
+    def mostrar():
+        if estado.onboarding_passo >= 0:
+            area.content = telas.tela_onboarding(
+                page, banco, estado, mostrar)
+            page.navigation_bar.visible = False
+            rail.visible = False
+            divisor.visible = False
+            page.update()
+            return
+        rota = estado.pilha.atual
+        conteudo = construir_rota(rota.chave)
+        if estado.pilha.pode_voltar:
+            barra_voltar = ft.Row(
+                controls=[
+                    ft.IconButton(ft.Icons.ARROW_BACK, tooltip="Voltar",
+                                  on_click=lambda e: voltar()),
+                    ft.Text(rota.titulo or TITULOS.get(rota.chave, ""),
+                            size=16, weight=ft.FontWeight.W_600),
+                ],
+                spacing=4,
+            )
+            area.content = ft.Column(
+                controls=[barra_voltar, conteudo], spacing=8, expand=True)
+        else:
+            area.content = conteudo
+        indice = indice_destino(rota.chave)
+        page.navigation_bar.selected_index = indice
+        rail.selected_index = indice
+        ajustar_layout()
+        page.update()
+
+    def abrir(rota):
+        # Aceita rota nomeada ou índice legado das 8 abas antigas.
+        if isinstance(rota, int):
+            rota = layout.ROTAS_LEGADAS.get(rota, "hoje")
+        if rota == "apresentacao":
+            estado.onboarding_passo = 0
+            mostrar()
+            return
+        if rota in layout.CHAVES_DESTINOS:
+            estado.pilha.ir_para_destino(rota)
+        else:
+            estado.pilha.abrir(rota, TITULOS.get(rota, ""))
+        mostrar()
+
+    def voltar():
+        estado.pilha.voltar()
+        mostrar()
+
     rail = ft.NavigationRail(
         destinations=[
             ft.NavigationRailDestination(
-                icon=icone, selected_icon=icone, label=rotulo)
-            for icone, rotulo in ABAS
+                icon=getattr(ft.Icons, inativo),
+                selected_icon=getattr(ft.Icons, ativo),
+                label=rotulo)
+            for _, inativo, ativo, rotulo in destinos
         ],
         selected_index=0,
         label_type=ft.NavigationRailLabelType.ALL,
         scrollable=True,
         visible=False,
-        on_change=lambda e: mostrar(e.control.selected_index),
+        on_change=lambda e: abrir(
+            layout.CHAVES_DESTINOS[e.control.selected_index]),
     )
     divisor = ft.VerticalDivider(width=1, visible=False)
 
     def ajustar_layout():
         largura = page.width or 400
         altura = page.height or 800
-        # Tablet: aproveita a largura sem esticar demais; no horizontal
-        # o conteúdo vai até 1100px, com a navegação lateral ao lado.
-        conteudo.width = layout.largura_conteudo(largura, altura)
+        area.width = layout.largura_conteudo(largura, altura)
+        if estado.onboarding_passo >= 0:
+            return
         lateral = layout.usar_rail(largura, altura)
         rail.visible = lateral
         divisor.visible = lateral
@@ -92,67 +236,52 @@ def main(page: ft.Page):
 
     page.on_resize = lambda e: (ajustar_layout(), page.update())
 
-    def mostrar(indice: int):
-        estado["aba"] = indice
-        page.navigation_bar.selected_index = indice
-        rail.selected_index = indice
-        if indice == 0:
-            conteudo.content = views.tela_inicio(page, banco, mostrar)
-        elif indice == 1:
-            conteudo.content = views.tela_tarefas(page, banco, lambda: mostrar(1))
-        elif indice == 2:
-            conteudo.content = views.tela_objetivos(page, banco, lambda: mostrar(2))
-        elif indice == 3:
-            conteudo.content = views.tela_notas(page, banco, lambda: mostrar(3))
-        elif indice == 4:
-            conteudo.content = views.tela_flashcards(page, banco, lambda: mostrar(4))
-        elif indice == 5:
-            conteudo.content = views.tela_calendario(page, banco, lambda: mostrar(5))
-        elif indice == 6:
-            conteudo.content = views.tela_pomodoro(page, banco, lambda: mostrar(6))
-        else:
-            conteudo.content = views.tela_ia(page, banco, lambda: mostrar(7))
-        page.update()
-
     page.navigation_bar = ft.NavigationBar(
         destinations=[
             ft.NavigationBarDestination(
-                icon=icone, selected_icon=icone, label=rotulo)
-            for icone, rotulo in ABAS
+                icon=getattr(ft.Icons, inativo),
+                selected_icon=getattr(ft.Icons, ativo),
+                label=rotulo)
+            for _, inativo, ativo, rotulo in destinos
         ],
-        on_change=lambda e: mostrar(e.control.selected_index),
+        on_change=lambda e: abrir(
+            layout.CHAVES_DESTINOS[e.control.selected_index]),
     )
     page.add(
-        ft.Row(
-            controls=[rail, divisor, conteudo],
+        ft.SafeArea(
             expand=True,
-            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
-            spacing=0,
+            avoid_intrusions_bottom=False,  # a barra inferior já se protege
+            content=ft.Row(
+                controls=[rail, divisor, area],
+                expand=True,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+                spacing=0,
+            ),
         )
     )
-    ajustar_layout()
-    mostrar(0)
+    mostrar()
 
-    # Verificador de lembretes: enquanto o app está aberto, avisa tarefas
-    # e compromissos cujo horário chegou (uma vez só, marcado no SQLite).
-    import threading
-    import time
+    # Reserva dentro do app (web/desktop ou sem notificação nativa):
+    # avisa lembretes vencidos enquanto o app está aberto, uma vez só.
+    # No Android com a extensão, quem avisa é o sistema (agendado).
+    if not servico.nativo:
+        def verificar_lembretes():
+            while True:
+                try:
+                    if banco.notificacoes_ativas():
+                        vencidos = banco.lembretes_vencidos()
+                        for lembrete in vencidos:
+                            comp.notificar(page, lembrete["titulo"],
+                                           ft.Icons.NOTIFICATIONS)
+                            banco.marcar_notificado(
+                                lembrete["tipo"], lembrete["id"])
+                        if vencidos:
+                            page.update()
+                except Exception:
+                    pass
+                time.sleep(30)
 
-    def verificar_lembretes():
-        while True:
-            try:
-                if banco.notificacoes_ativas():
-                    for lembrete in banco.lembretes_vencidos():
-                        views.notificar(page, lembrete["titulo"])
-                        banco.marcar_notificado(
-                            lembrete["tipo"], lembrete["id"]
-                        )
-                    page.update()
-            except Exception:
-                pass
-            time.sleep(30)
-
-    threading.Thread(target=verificar_lembretes, daemon=True).start()
+        threading.Thread(target=verificar_lembretes, daemon=True).start()
 
 
 if __name__ == "__main__":
