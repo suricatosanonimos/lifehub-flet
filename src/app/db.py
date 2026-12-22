@@ -69,6 +69,25 @@ class Banco:
                 "ALTER TABLE tarefas ADD COLUMN tempo_focado_segundos"
                 " INTEGER NOT NULL DEFAULT 0"
             )
+        # Migração: lembrete/notificação de tarefas e eventos.
+        if "lembrete" not in colunas:
+            self.conexao.execute(
+                "ALTER TABLE tarefas ADD COLUMN lembrete TEXT NOT NULL DEFAULT ''"
+            )
+        if "notificado" not in colunas:
+            self.conexao.execute(
+                "ALTER TABLE tarefas ADD COLUMN notificado"
+                " INTEGER NOT NULL DEFAULT 0"
+            )
+        colunas_eventos = {
+            linha[1]
+            for linha in self.conexao.execute("PRAGMA table_info(eventos)")
+        }
+        if "notificado" not in colunas_eventos:
+            self.conexao.execute(
+                "ALTER TABLE eventos ADD COLUMN notificado"
+                " INTEGER NOT NULL DEFAULT 0"
+            )
         self.conexao.commit()
 
     # ---------- Tarefas ----------
@@ -77,10 +96,14 @@ class Banco:
             "SELECT * FROM tarefas ORDER BY feita, id DESC"
         ).fetchall()
 
-    def criar_tarefa(self, titulo: str):
+    def criar_tarefa(self, titulo: str, lembrete: str = ""):
         self.conexao.execute(
-            "INSERT INTO tarefas (titulo, criada_em) VALUES (?, ?)",
-            (titulo.strip(), datetime.now().isoformat(timespec="seconds")),
+            "INSERT INTO tarefas (titulo, criada_em, lembrete) VALUES (?, ?, ?)",
+            (
+                titulo.strip(),
+                datetime.now().isoformat(timespec="seconds"),
+                lembrete or "",
+            ),
         )
         self.conexao.commit()
 
@@ -229,3 +252,60 @@ class Banco:
         tema = normalizar(tema)
         self.salvar_config(CHAVE, tema)
         return tema
+
+
+    # ---------- Notificações / lembretes ----------
+    def notificacoes_ativas(self) -> bool:
+        from app.notificacoes import CHAVE_ATIVAS
+
+        return self.obter_config(CHAVE_ATIVAS, "1") != "0"
+
+    def salvar_notificacoes_ativas(self, ativas: bool):
+        from app.notificacoes import CHAVE_ATIVAS
+
+        self.salvar_config(CHAVE_ATIVAS, "1" if ativas else "0")
+
+    def lembretes_vencidos(self, agora: datetime | None = None) -> list[dict]:
+        """Tarefas/compromissos com horário já chegado e ainda não avisados."""
+        agora = agora or datetime.now()
+        vencidos = []
+        for tarefa in self.conexao.execute(
+            "SELECT * FROM tarefas WHERE feita = 0 AND notificado = 0"
+            " AND lembrete != '' AND lembrete <= ? ORDER BY lembrete",
+            (agora.isoformat(timespec="minutes"),),
+        ).fetchall():
+            vencidos.append(
+                {
+                    "tipo": "tarefa",
+                    "id": tarefa["id"],
+                    "titulo": f"🔔 Tarefa: {tarefa['titulo']}",
+                    "quando": tarefa["lembrete"],
+                }
+            )
+        for evento in self.conexao.execute(
+            "SELECT * FROM eventos WHERE notificado = 0 AND dia <= ?"
+            " ORDER BY dia, hora",
+            (agora.date().isoformat(),),
+        ).fetchall():
+            hora = evento["hora"] or "09:00"
+            try:
+                quando = datetime.fromisoformat(f"{evento['dia']}T{hora}")
+            except ValueError:
+                continue
+            if quando <= agora:
+                vencidos.append(
+                    {
+                        "tipo": "evento",
+                        "id": evento["id"],
+                        "titulo": f"📅 Compromisso: {evento['titulo']}",
+                        "quando": quando.isoformat(timespec="minutes"),
+                    }
+                )
+        return vencidos
+
+    def marcar_notificado(self, tipo: str, item_id: int):
+        tabela = "tarefas" if tipo == "tarefa" else "eventos"
+        self.conexao.execute(
+            f"UPDATE {tabela} SET notificado = 1 WHERE id = ?", (item_id,)
+        )
+        self.conexao.commit()

@@ -86,6 +86,27 @@ def main(page: ft.Page):
     page.add(conteudo)
     mostrar(0)
 
+    # Verificador de lembretes: enquanto o app está aberto, avisa tarefas
+    # e compromissos cujo horário chegou (uma vez só, marcado no SQLite).
+    import threading
+    import time
+
+    def verificar_lembretes():
+        while True:
+            try:
+                if banco.notificacoes_ativas():
+                    for lembrete in banco.lembretes_vencidos():
+                        views.notificar(page, lembrete["titulo"])
+                        banco.marcar_notificado(
+                            lembrete["tipo"], lembrete["id"]
+                        )
+                    page.update()
+            except Exception:
+                pass
+            time.sleep(30)
+
+    threading.Thread(target=verificar_lembretes, daemon=True).start()
+
 
 if __name__ == "__main__":
     ft.run(main, view=ft.AppView.WEB_BROWSER, port=8550)

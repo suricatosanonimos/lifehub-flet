@@ -4,7 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -61,6 +61,36 @@ class TestBanco(unittest.TestCase):
         # Valor inválido cai no padrão, sem quebrar.
         self.assertEqual(self.banco.salvar_tema("roxo"), "sistema")
         self.assertEqual(self.banco.obter_tema(), "sistema")
+
+    def test_notificacoes_e_lembretes(self):
+        from app.notificacoes import parse_lembrete
+
+        agora = datetime(2026, 12, 22, 15, 0)
+        self.assertEqual(
+            parse_lembrete("22/12 14:30", agora), "2026-12-22T14:30"
+        )
+        self.assertEqual(parse_lembrete("14:30", agora), "2026-12-22T14:30")
+        self.assertEqual(parse_lembrete("", agora), "")
+        with self.assertRaises(ValueError):
+            parse_lembrete("amanhã cedo", agora)
+
+        # Ligadas por padrão; desligar persiste.
+        self.assertTrue(self.banco.notificacoes_ativas())
+        self.banco.salvar_notificacoes_ativas(False)
+        self.assertFalse(self.banco.notificacoes_ativas())
+        self.banco.salvar_notificacoes_ativas(True)
+
+        # Tarefa vencida + compromisso vencido aparecem uma vez só.
+        self.banco.criar_tarefa("Estudar", "2026-12-22T14:30")
+        self.banco.criar_tarefa("Futuro", "2026-12-23T09:00")
+        self.banco.criar_evento("Prova", date(2026, 12, 22), "08:00")
+        vencidos = self.banco.lembretes_vencidos(agora)
+        self.assertEqual(
+            sorted(v["tipo"] for v in vencidos), ["evento", "tarefa"]
+        )
+        for vencido in vencidos:
+            self.banco.marcar_notificado(vencido["tipo"], vencido["id"])
+        self.assertEqual(self.banco.lembretes_vencidos(agora), [])
 
     def test_eventos(self):
         hoje = date.today()

@@ -16,6 +16,14 @@ def titulo(texto: str) -> ft.Text:
     return ft.Text(texto, size=24, weight=ft.FontWeight.BOLD)
 
 
+def notificar(page, mensagem: str):
+    """Aviso dentro do app (SnackBar). No APK, com o app aberto."""
+    try:
+        page.open(ft.SnackBar(ft.Text(mensagem), duration=8000))
+    except Exception:
+        pass
+
+
 def vazio(texto: str) -> ft.Text:
     return ft.Text(texto, size=14, italic=True, color=ft.Colors.GREY_600)
 
@@ -87,17 +95,32 @@ def tela_inicio(banco, ir_para) -> ft.Column:
 
 # ---------------------------------------------------------------- Tarefas
 def tela_tarefas(banco, atualizar) -> ft.Column:
+    from app.notificacoes import formatar_quando, parse_lembrete
+
     campo = ft.TextField(label="Nova tarefa", expand=True, autofocus=True)
+    campo_lembrete = ft.TextField(
+        label="Lembrete (opcional, ex.: 22/12 14:30)", width=230
+    )
+    erro = ft.Text("", size=13, color=ft.Colors.RED_600)
 
     def adicionar(e):
-        if campo.value and campo.value.strip():
-            banco.criar_tarefa(campo.value)
-            atualizar()
+        if not (campo.value and campo.value.strip()):
+            return
+        try:
+            lembrete = parse_lembrete(campo_lembrete.value or "")
+        except ValueError as exc:
+            erro.value = str(exc)
+            campo.update()
+            return
+        banco.criar_tarefa(campo.value, lembrete)
+        atualizar()
 
     campo.on_submit = adicionar
     controles = [
         titulo("Tarefas"),
         ft.Row(controls=[campo, ft.FilledButton("Adicionar", icon=ft.Icons.ADD, on_click=adicionar)]),
+        ft.Row(controls=[campo_lembrete]),
+        erro,
     ]
     tarefas = banco.listar_tarefas()
     if not tarefas:
@@ -118,7 +141,12 @@ def tela_tarefas(banco, atualizar) -> ft.Column:
                 controls=[
                     ft.Checkbox(value=feita, on_change=alternar),
                     ft.Text(
-                        tarefa["titulo"],
+                        tarefa["titulo"]
+                        + (
+                            f"  🔔 {formatar_quando(tarefa['lembrete'])}"
+                            if tarefa["lembrete"]
+                            else ""
+                        ),
                         size=16,
                         expand=True,
                         style=ft.TextStyle(
@@ -515,6 +543,13 @@ def tela_pomodoro(page, banco, atualizar) -> ft.Column:
                 break
         if estado["rodando"] and estado["restante"] == 0:
             salvar_foco()
+            if banco.notificacoes_ativas():
+                notificar(
+                    page,
+                    "⏰ Foco concluído! Hora da pausa ☕"
+                    if estado["fase"] == "foco"
+                    else "⏰ Pausa concluída! De volta ao foco 🎯",
+                )
             estado["fase"] = "pausa" if estado["fase"] == "foco" else "foco"
             estado["restante"] = DURACAO[estado["fase"]]
             estado["rodando"] = False
@@ -630,6 +665,21 @@ def tela_ia(page, banco, atualizar) -> ft.Column:
         status.value = "Tema aplicado e salvo neste aparelho. ✅"
         page.update()
 
+    def trocar_notificacoes(e):
+        banco.salvar_notificacoes_ativas(bool(e.control.value))
+        status.value = (
+            "Notificações ligadas. 🔔"
+            if e.control.value
+            else "Notificações desligadas."
+        )
+        page.update()
+
+    interruptor_notificacoes = ft.Switch(
+        label="Notificações (lembretes de tarefas, compromissos e Pomodoro)",
+        value=banco.notificacoes_ativas(),
+        on_change=trocar_notificacoes,
+    )
+
     seletor_tema = ft.Dropdown(
         label="Tema do aplicativo",
         value=banco.obter_tema(),
@@ -696,6 +746,7 @@ def tela_ia(page, banco, atualizar) -> ft.Column:
             titulo("Assistente de IA"),
             ft.Text("Configurações", size=18, weight=ft.FontWeight.BOLD),
             ft.Row(controls=[seletor_tema]),
+            interruptor_notificacoes,
             ft.Row(controls=[provedor]),
             ft.Row(controls=[chave]),
             ft.FilledButton("Salvar configuração", icon=ft.Icons.SAVE,
