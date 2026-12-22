@@ -259,3 +259,24 @@ def aplicar_templates(banco, quais) -> list:
                                meta_unidade="sessão", cor="#C586C0")
         aplicados.append("habitos")
     return aplicados
+
+# ---------------------------------------------------------------- tasks
+# Page/task templates per category: title + free-writing skeleton the
+# person edits their way. "blank" is the empty customizable page.
+TEMPLATES_TAREFA = [
+    ("branco", "Página em branco", "", "", "nenhuma"),
+    ("estudos", "Estudos", "Estudar: ",
+     "O que vou estudar:\n\nMeta de hoje:\n\nDúvidas:\n\nRevisar depois:", "media"),
+    ("trabalho", "Trabalho", "Trabalho: ",
+     "Objetivo:\n\nPassos:\n1. \n2. \n\nPrazo combinado:", "alta"),
+    ("casa", "Casa", "Casa: ",
+     "O que fazer:\n\nPreciso comprar:\n\nQuem ajuda:", "media"),
+    ("saude", "Saúde", "Saúde: ",
+     "Consulta/exame:\n\nLevar:\n\nPerguntar ao médico:", "alta"),
+    ("financas", "Finanças", "Finanças: ",
+     "Valor:\n\nVencimento:\n\nComo vou pagar/guardar:", "media"),
+    ("pessoal", "Pessoal", "",
+     "Ideia:\n\nPor que importa:\n\nPrimeiro passo:", "nenhuma"),
+    ("projeto", "Projeto novo", "Projeto: ",
+     "Objetivo do projeto:\n\nEtapas:\n1. \n2. \n3. \n\nO que já tenho:\n\nO que falta:", "media"),
+]

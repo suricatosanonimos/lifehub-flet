@@ -9,7 +9,7 @@ from datetime import date
 import flet as ft
 
 from app import componentes as comp
-from app import seletores, tema, util
+from app import seletores, tema, templates, util
 
 CORES_PRIORIDADE = {
     "alta": tema.VERMELHO,
@@ -72,6 +72,13 @@ def abrir_editor_tarefa(page, banco, tarefa=None, atualizar=None,
     }
     area = ft.Column(spacing=14, tight=True)
     campos = {}
+    # Notion-style page: title + free writing first; every detail
+    # (project included) is optional and starts collapsed for a new
+    # task, expanded when editing one that already has details.
+    detalhes_abertos = {"valor": bool(tarefa and (
+        tarefa["lista_id"] or tarefa["materia_id"] or tarefa["quando"]
+        or tarefa["prazo"] or tarefa["lembrete"]
+        or tarefa["prioridade"] not in ("media", "nenhuma")))}
 
     def sincronizar():
         if "titulo" in campos:
@@ -101,15 +108,20 @@ def abrir_editor_tarefa(page, banco, tarefa=None, atualizar=None,
         return abrir
 
     def desenhar():
+        # Page-style title: big, borderless, just start typing.
         campo_titulo = comp.campo_texto(
-            "Tarefa", value=estado["titulo"], autofocus=not tarefa)
-        campo_titulo.prefix_icon = ft.Icons.ADD_TASK
+            "", value=estado["titulo"], autofocus=not tarefa,
+            hint_text="Título da tarefa", border=ft.InputBorder.NONE,
+            filled=False, text_size=24,
+            text_style=ft.TextStyle(size=24, weight=ft.FontWeight.W_700))
         campo_descricao = comp.campo_texto(
-            "Descrição (opcional)", value=estado["descricao"],
-            multiline=True, min_lines=2, max_lines=4)
+            "", value=estado["descricao"],
+            hint_text="Escreva livremente aqui… (opcional)",
+            border=ft.InputBorder.NONE, filled=False,
+            multiline=True, min_lines=6, max_lines=14)
         campo_lista = seletores.dropdown(
-            "Lista / projeto",
-            [("", "Caixa de entrada")]
+            "Projeto (opcional)",
+            [("", "Sem projeto")]
             + [(l["id"], l["nome"]) for l in banco.listar_listas()],
             estado["lista_id"])
         campo_materia = seletores.dropdown_materia(banco,
@@ -121,9 +133,45 @@ def abrir_editor_tarefa(page, banco, tarefa=None, atualizar=None,
         campos.update(titulo=campo_titulo, descricao=campo_descricao,
                       lista=campo_lista, materia=campo_materia,
                       pomodoros=campo_pomodoros)
-        area.controls = [
+        def alternar_detalhes(e):
+            sincronizar()
+            detalhes_abertos["valor"] = not detalhes_abertos["valor"]
+            redesenhar()
+
+        def aplicar_template(chave, titulo, descricao, prioridade):
+            def aplicar(e):
+                sincronizar()
+                estado["titulo"] = titulo
+                estado["descricao"] = descricao
+                estado["prioridade"] = prioridade
+                redesenhar()
+            return aplicar
+
+        linha_templates = []
+        if not tarefa:
+            linha_templates = [
+                comp.rotulo_campo("Começar de um modelo (ou página em branco)"),
+                ft.Row(controls=[
+                    ft.Chip(label=ft.Text(nome), on_click=aplicar_template(
+                        chave, titulo, descricao, prioridade))
+                    for chave, nome, titulo, descricao, prioridade
+                    in templates.TEMPLATES_TAREFA],
+                    wrap=True, spacing=8, run_spacing=8),
+            ]
+        cabecalho = linha_templates + [
             campo_titulo,
             campo_descricao,
+            ft.TextButton(
+                "Ocultar detalhes" if detalhes_abertos["valor"]
+                else "Detalhes (opcional): projeto, horário, lembrete…",
+                icon=(ft.Icons.EXPAND_LESS if detalhes_abertos["valor"]
+                      else ft.Icons.EXPAND_MORE),
+                on_click=alternar_detalhes),
+        ]
+        if not detalhes_abertos["valor"]:
+            area.controls = cabecalho
+            return
+        area.controls = cabecalho + [
             ft.Column(controls=[
                 comp.rotulo_campo("Prioridade"),
                 seletores.chips_escolha(
