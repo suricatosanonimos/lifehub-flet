@@ -38,7 +38,7 @@ def cartao_semana(banco, navegar=None, page=None) -> ft.Card:
                 height=altura, border_radius=4,
                 bgcolor=tema.PRIMARIA if dia["foco_minutos"]
                 else ft.Colors.SURFACE_CONTAINER_HIGH),
-            ft.Text(util.DIAS_SEMANA[dia["data"].weekday()],
+            ft.Text(util.dias_semana()[dia["data"].weekday()],
                     size=11.5, color=ft.Colors.ON_SURFACE_VARIANT,
                     text_align=ft.TextAlign.CENTER),
         ], spacing=3, tight=True, expand=True,

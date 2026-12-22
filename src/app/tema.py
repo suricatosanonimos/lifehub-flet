@@ -206,7 +206,28 @@ def construir_tema(escuro: bool):
         shadow="#000000", scrim="#000000",
     )
     forma = ft.RoundedRectangleBorder(radius=RAIO)
+    # Accessibility font scale (Settings): scales theme text styles;
+    # explicit Text sizes are scaled by the display hook (app/i18n.py).
+    # The system font size already scales in Flutter on top of this.
+    try:
+        from app import i18n
+
+        escala = i18n.escala_fonte()
+    except Exception:
+        escala = 1.0
+    base_texto = {
+        "display_large": 57, "display_medium": 45, "display_small": 36,
+        "headline_large": 32, "headline_medium": 28,
+        "headline_small": 24, "title_large": 22, "title_medium": 16,
+        "title_small": 14, "body_large": 16, "body_medium": 14,
+        "body_small": 12, "label_large": 14, "label_medium": 12,
+        "label_small": 11,
+    }
+    tema_texto = ft.TextTheme(**{
+        nome: ft.TextStyle(size=round(tamanho * escala, 1))
+        for nome, tamanho in base_texto.items()})
     return ft.Theme(
+        text_theme=tema_texto,
         use_material3=True,
         visual_density=ft.VisualDensity.COMFORTABLE,
         color_scheme=esquema,

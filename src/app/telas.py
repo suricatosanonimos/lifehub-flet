@@ -255,6 +255,17 @@ def tela_configuracoes(page, banco, navegar) -> ft.Column:
                 cor=paleta.CORES_MATERIA[0],
                 on_click=lambda e: navegar("config_aparencia")),
             comp.item_lista(
+                "Idioma", "Português, English ou Español",
+                icone=ft.Icons.LANGUAGE_OUTLINED,
+                cor=paleta.CORES_MATERIA[5],
+                on_click=lambda e: navegar("config_idioma")),
+            comp.item_lista(
+                "Acessibilidade",
+                "Tamanho da fonte e reduzir animações",
+                icone=ft.Icons.ACCESSIBILITY_NEW_OUTLINED,
+                cor=paleta.CORES_MATERIA[6],
+                on_click=lambda e: navegar("config_acessibilidade")),
+            comp.item_lista(
                 "Hoje e clima", "Nome, cidade do clima e meta de foco",
                 icone=ft.Icons.WB_SUNNY_OUTLINED,
                 cor=paleta.CORES_MATERIA[4],
@@ -296,6 +307,94 @@ def tela_configuracoes(page, banco, navegar) -> ft.Column:
                 icone=ft.Icons.INFO_OUTLINED,
                 on_click=lambda e: navegar("config_sobre")),
         ])
+
+
+def tela_config_idioma(page, banco, atualizar) -> ft.Column:
+    """Interface language: pt-BR (default), English or Español.
+
+    Applies immediately (screen rebuilds in the new language) and is
+    saved in the encrypted DB. User data is never translated.
+    """
+    from app import i18n
+
+    atual = i18n.atual()
+
+    def escolher(codigo):
+        def ao_clicar(e):
+            banco.salvar_config(i18n.CHAVE_IDIOMA, i18n.definir(codigo))
+            atualizar()
+            comp.notificar(page, "Idioma aplicado e salvo.",
+                           ft.Icons.LANGUAGE)
+        return ao_clicar
+
+    itens = []
+    for codigo, rotulo in i18n.IDIOMAS:
+        itens.append(comp.item_lista(
+            rotulo, "",
+            trailing=ft.Icon(
+                ft.Icons.CHECK_CIRCLE if atual == codigo
+                else ft.Icons.RADIO_BUTTON_UNCHECKED,
+                color=ft.Colors.PRIMARY if atual == codigo
+                else ft.Colors.ON_SURFACE_VARIANT),
+            on_click=escolher(codigo)))
+    return comp.tela([
+        comp.cabecalho(
+            ft.Icons.LANGUAGE, "Idioma",
+            "O idioma vale na hora e fica salvo neste aparelho."),
+        comp.lista_itens(itens),
+    ], spacing=14)
+
+
+def tela_config_acessibilidade(page, banco, atualizar) -> ft.Column:
+    """Font size and reduce animations (screen-reader friendly app)."""
+    from app import i18n
+
+    def escolher_fonte(chave):
+        def ao_clicar(e):
+            i18n.definir_fonte(chave)
+            banco.salvar_config(i18n.CHAVE_FONTE, chave)
+            atualizar()
+            comp.notificar(page, "Acessibilidade aplicada e salva.",
+                           ft.Icons.ACCESSIBILITY_NEW)
+        return ao_clicar
+
+    def alternar_animacoes(e):
+        valor = bool(e.control.value)
+        i18n.definir_reduzir_animacoes(valor)
+        banco.salvar_config(i18n.CHAVE_REDUZIR_ANIMACOES,
+                            "1" if valor else "0")
+        atualizar()
+        comp.notificar(page, "Acessibilidade aplicada e salva.",
+                       ft.Icons.ACCESSIBILITY_NEW)
+
+    opcoes_fonte = [("padrao", "Padrão"), ("grande", "Grande"),
+                    ("extra", "Extra grande")]
+    itens = []
+    for chave, rotulo in opcoes_fonte:
+        itens.append(comp.item_lista(
+            rotulo, "",
+            trailing=ft.Icon(
+                ft.Icons.CHECK_CIRCLE if i18n.chave_fonte() == chave
+                else ft.Icons.RADIO_BUTTON_UNCHECKED,
+                color=ft.Colors.PRIMARY if i18n.chave_fonte() == chave
+                else ft.Colors.ON_SURFACE_VARIANT),
+            on_click=escolher_fonte(chave)))
+    return comp.tela([
+        comp.cabecalho(
+            ft.Icons.ACCESSIBILITY_NEW, "Acessibilidade",
+            "A fonte maior ajuda a ler sem forçar a vista."),
+        comp.titulo_secao("Tamanho da fonte"),
+        comp.lista_itens(itens),
+        comp.cartao(ft.Column(controls=[
+            ft.Switch(
+                label="Reduzir animações",
+                value=i18n.reduzir_animacoes(),
+                height=48,
+                on_change=alternar_animacoes),
+            ft.Text("Menos movimento nas transições e na abertura.",
+                    size=12.5, color=ft.Colors.ON_SURFACE_VARIANT),
+        ], spacing=6, tight=True)),
+    ], spacing=14)
 
 
 def tela_config_aparencia(page, banco, atualizar) -> ft.Column:

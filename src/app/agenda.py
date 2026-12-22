@@ -404,7 +404,7 @@ def tela_agenda(page, banco, atualizar, servico=None, estado=None,
                           f"{util.formatar_data_curta(semana[-1])} "
                           f"de {semana[-1].year}")
     else:
-        titulo_periodo = f"{util.MESES[dia.month - 1].capitalize()} de {dia.year}"
+        titulo_periodo = f"{util.meses()[dia.month - 1].capitalize()} de {dia.year}"
 
     controles = [
         comp.cabecalho(
@@ -459,7 +459,7 @@ def tela_agenda(page, banco, atualizar, servico=None, estado=None,
         for dia_semana in semana:
             do_dia = [o for o in ocorrencias if o["data"] == dia_semana]
             aniv_dia = [a for a in aniversarios if a["data"] == dia_semana]
-            rotulo = (f"{util.DIAS_SEMANA_LONGO[dia_semana.weekday()]} "
+            rotulo = (f"{util.dias_semana_longo()[dia_semana.weekday()]} "
                       f"{dia_semana.day:02d}/{dia_semana.month:02d}"
                       + (" • hoje" if dia_semana == hoje else ""))
             controles.append(ft.Row(controls=[
@@ -492,7 +492,7 @@ def tela_agenda(page, banco, atualizar, servico=None, estado=None,
             ft.Text(d.upper(), expand=True, text_align=ft.TextAlign.CENTER,
                     size=12, weight=ft.FontWeight.BOLD,
                     color=ft.Colors.ON_SURFACE_VARIANT)
-            for d in util.DIAS_SEMANA])]
+            for d in util.dias_semana()])]
         for semana in _calendar.monthcalendar(ano, mes):
             celulas = []
             for dia_num in semana:

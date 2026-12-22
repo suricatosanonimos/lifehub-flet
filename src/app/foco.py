@@ -600,13 +600,13 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
             ft.Row(controls=[
                 ft.OutlinedButton(
                     "Testar sino", icon=ft.Icons.NOTIFICATIONS_ACTIVE,
-                    height=46,
+                    height=48,
                     on_click=lambda e: audio.avisar_fim(
                         som=True, vibracao=cfg["vibracao"])),
                 ft.OutlinedButton(
                     "Testar ruído" if audio.ruido_atual == "nenhum"
                     else "Parar ruído",
-                    icon=ft.Icons.GRAPHIC_EQ, height=46,
+                    icon=ft.Icons.GRAPHIC_EQ, height=48,
                     on_click=lambda e: (
                         audio.parar_ruido() if audio.ruido_atual != "nenhum"
                         else audio.iniciar_ruido(

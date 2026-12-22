@@ -72,7 +72,7 @@ def abrir_editor_habito(page, banco, habito=None, atualizar=None,
                             if i in estado["dias_semana"]
                             else estado["dias_semana"].add(i),
                             redesenhar()))
-                    for indice, rotulo in enumerate(util.DIAS_SEMANA)
+                    for indice, rotulo in enumerate(util.dias_semana())
                 ], wrap=True, spacing=6, run_spacing=6),
             ], spacing=6, tight=True),
             seletores.campo_visual(
@@ -1149,7 +1149,7 @@ def tela_financas(page, banco, atualizar, estado=None,
             ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip="Mês anterior",
                           width=48, height=48,
                           on_click=lambda e: mudar_mes(-1)),
-            ft.Text(f"{util.MESES[mes_num - 1].capitalize()} de {ano_mes}",
+            ft.Text(f"{util.meses()[mes_num - 1].capitalize()} de {ano_mes}",
                     size=18, weight=ft.FontWeight.W_600, expand=True,
                     text_align=ft.TextAlign.CENTER),
             ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip="Próximo mês",
@@ -1496,7 +1496,7 @@ def tela_humor(page, banco, atualizar, estado=None) -> ft.Column:
         ft.Text(d.upper(), expand=True, text_align=ft.TextAlign.CENTER,
                 size=12, weight=ft.FontWeight.BOLD,
                 color=ft.Colors.ON_SURFACE_VARIANT)
-        for d in util.DIAS_SEMANA])]
+        for d in util.dias_semana()])]
     for semana in _calendar.monthcalendar(ano, mes):
         celulas = []
         for dia_num in semana:
@@ -1539,7 +1539,7 @@ def tela_humor(page, banco, atualizar, estado=None) -> ft.Column:
             ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip="Mês anterior",
                           width=48, height=48,
                           on_click=lambda e: mudar_mes(-1)),
-            ft.Text(f"{util.MESES[mes - 1].capitalize()} de {ano}",
+            ft.Text(f"{util.meses()[mes - 1].capitalize()} de {ano}",
                     size=18, weight=ft.FontWeight.W_600, expand=True,
                     text_align=ft.TextAlign.CENTER),
             ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip="Próximo mês",
@@ -1615,7 +1615,7 @@ def abrir_editor_aniversario(page, banco, aniversario=None, atualizar=None,
             pass
 
     def desenhar():
-        texto_data = f"{estado['dia']:02d} de {util.MESES[estado['mes'] - 1]}"
+        texto_data = f"{estado['dia']:02d} de {util.meses()[estado['mes'] - 1]}"
         if estado["ano"]:
             texto_data += f" de {estado['ano']}"
         area.controls = [

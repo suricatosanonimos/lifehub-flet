@@ -257,7 +257,7 @@ def abrir_dia_mes_ano(page, dia: int, mes: int, ano: int | None,
               "ano_indice": anos.index(ano) if ano in anos else 0}
     roda_dia = _roda([str(d) for d in range(1, 32)], dia - 1,
                      lambda i: estado.update(dia=i + 1))
-    roda_mes = _roda([m.capitalize() for m in util.MESES], mes - 1,
+    roda_mes = _roda([m.capitalize() for m in util.meses()], mes - 1,
                      lambda i: estado.update(mes=i + 1))
     roda_ano = _roda(["Sem ano"] + [str(a) for a in anos[1:]],
                      estado["ano_indice"],

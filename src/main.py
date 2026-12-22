@@ -26,7 +26,7 @@ import time
 
 import flet as ft
 
-from app import agenda, busca, componentes as comp, cripto, seguranca
+from app import agenda, busca, componentes as comp, cripto, i18n, seguranca
 from app import hoje as mod_hoje
 from app import materias as mod_materias
 from app import layout, tarefas as mod_tarefas, telas, tema, vida, views
@@ -52,6 +52,7 @@ TITULOS = {
     "config_permissoes": "Permissões", "apresentacao": "Apresentação",
     "config_privacidade": "Privacidade e PIN",
     "config_termos": "Termos de privacidade",
+    "config_idioma": "Idioma", "config_acessibilidade": "Acessibilidade",
     "busca": "Buscar", "config_hoje": "Hoje e clima",
 }
 
@@ -113,6 +114,7 @@ def _tela_splash():
 
 
 def main(page: ft.Page):
+    i18n.instalar()  # display translation + font scale + animations
     estado = layout.EstadoApp()
     contexto = {}  # banco/servico/audio/encerrado/registro/fonte/chave
 
@@ -419,6 +421,7 @@ def main(page: ft.Page):
 
     # --------------------------------------------------------- o app
     def montar_app(banco):
+        i18n.carregar_preferencias(banco)
         # Primeira entrada (ou termos novos): aceite antes de tudo,
         # depois do PIN e antes do onboarding. Versão/data gravadas
         # no banco cifrado; sem aceite, o app não abre.
@@ -540,6 +543,11 @@ def main(page: ft.Page):
                 return telas.tela_configuracoes(page, banco, navegar)
             if chave == "config_hoje":
                 return telas.tela_config_hoje(page, banco, atualizar)
+            if chave == "config_idioma":
+                return telas.tela_config_idioma(page, banco, atualizar)
+            if chave == "config_acessibilidade":
+                return telas.tela_config_acessibilidade(
+                    page, banco, atualizar)
             if chave == "config_aparencia":
                 return telas.tela_config_aparencia(page, banco, atualizar)
             if chave == "config_notificacoes":
@@ -607,7 +615,18 @@ def main(page: ft.Page):
             indice = indice_destino(rota.chave)
             page.navigation_bar.selected_index = indice
             rail.selected_index = indice
+            # Re-assign labels so a language change applies immediately
+            # (the display hook translates on assignment).
+            for destino_barra, destino_rail, (_, _, _, rotulo) in zip(
+                    page.navigation_bar.destinations,
+                    rail.destinations, destinos):
+                destino_barra.label = rotulo
+                destino_rail.label = rotulo
             ajustar_layout()
+            if contexto.get("escala_fonte") != i18n.escala_fonte():
+                contexto["escala_fonte"] = i18n.escala_fonte()
+                page.theme = tema.construir_tema(escuro=False)
+                page.dark_theme = tema.construir_tema(escuro=True)
             page.update()
 
         def abrir(rota):

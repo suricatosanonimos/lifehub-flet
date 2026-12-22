@@ -100,6 +100,7 @@ DESTINO_DA_ROTA = {
     "config_dados": "mais", "config_sobre": "mais",
     "config_privacidade": "mais", "config_termos": "mais",
     "config_permissoes": "mais", "apresentacao": "mais",
+    "config_idioma": "mais", "config_acessibilidade": "mais",
 }
 
 

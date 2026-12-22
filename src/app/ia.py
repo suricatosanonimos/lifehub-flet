@@ -705,11 +705,18 @@ def listar_modelos(provedor: str, chave: str) -> list:
         raise _sem_chave_no_erro(erro, limpa) from None
 
 
+def _idioma_ia() -> str:
+    """Answer language for AI prompts = chosen interface language."""
+    from app import i18n
+
+    return i18n.nome_idioma_ia()
+
+
 def gerar_flashcards(provedor: str, chave: str, texto: str,
                      quantidade: int = 5, modelo: str | None = None):
     """Pede cartões pergunta/resposta a partir de um texto. Devolve [(p, r)]."""
     prompt = (
-        f"Crie {quantidade} flashcards de estudo em português a partir do "
+        f"Crie {quantidade} flashcards de estudo em {_idioma_ia()} a partir do "
         "texto abaixo. Responda SOMENTE com um JSON válido, uma lista de "
         'objetos {"pergunta": "...", "resposta": "..."}, sem texto fora '
         f"do JSON.\n\nTexto:\n{texto}"
@@ -757,12 +764,12 @@ def conversar_com_ferramentas(provedor: str, chave: str, mensagem: str,
     for autor, texto in (historico_chat or [])[-8:]:
         conversa_anterior += f"{autor}: {texto}\n"
     historico = (
-        "Você é o assistente do aplicativo Meu Dia, em português. "
+        f"Você é o assistente do aplicativo Meu Dia, em {_idioma_ia()}. "
         "Você pode usar estas ferramentas do app:\n"
         f"{catalogo}\n\n"
         "Se precisar de uma ferramenta, responda SOMENTE com um JSON "
         '{"ferramenta": "nome", "argumentos": {...}}. '
-        "Se não precisar, responda normalmente em português.\n\n"
+        f"Se não precisar, responda normalmente em {_idioma_ia()}.\n\n"
         + (f"Conversa até aqui:\n{conversa_anterior}\n"
            if conversa_anterior else "")
         + f"Usuário: {mensagem}"
@@ -792,7 +799,7 @@ def conversar_com_ferramentas(provedor: str, chave: str, mensagem: str,
         historico += (
             f"\nAssistente (chamada de ferramenta): {resposta.strip()}"
             f"\nResultado da ferramenta {nome}: {resultado_txt}"
-            "\nAgora responda ao usuário em português, ou peça outra "
+            f"\nAgora responda ao usuário em {_idioma_ia()}, ou peça outra "
             "ferramenta em JSON se ainda precisar."
         )
     return "Não consegui concluir o pedido. Tente de novo, por favor."
@@ -802,7 +809,7 @@ def gerar_resumo(provedor: str, chave: str, texto: str,
                  modelo: str | None = None) -> tuple:
     """Nota-resumo a partir de um texto/tema. Devolve (titulo, corpo_md)."""
     prompt = (
-        "Crie uma nota de estudo em português (Markdown leve) a partir "
+        f"Crie uma nota de estudo em {_idioma_ia()} (Markdown leve) a partir "
         "do texto/tema abaixo, com as seções: ## Resumo, ## Conceitos "
         "importantes (lista), ## Exemplos, ## Para revisar (perguntas "
         "curtas). Na PRIMEIRA linha, escreva só o título da nota, sem "

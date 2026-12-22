@@ -158,7 +158,7 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
                 1, ft.Colors.OUTLINE_VARIANT),
             alignment=ft.Alignment.CENTER, ink=True, on_click=abrir_dia,
             content=ft.Column(controls=[
-                ft.Text(util.DIAS_SEMANA[dia_semana.weekday()].upper(),
+                ft.Text(util.dias_semana()[dia_semana.weekday()].upper(),
                         size=11, weight=ft.FontWeight.BOLD,
                         color=ft.Colors.WHITE if eh_hoje
                         else ft.Colors.ON_SURFACE_VARIANT),

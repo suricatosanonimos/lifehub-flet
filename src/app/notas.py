@@ -565,7 +565,7 @@ def tela_notas(page, banco, atualizar, estado=None,
         if estado["modo"] == "editar":
             controles.append(ft.Row(
                 controls=[
-                    ft.OutlinedButton(rotulo, icon=icone, height=42,
+                    ft.OutlinedButton(rotulo, icon=icone, height=48,
                                       on_click=inserir(snippet))
                     for rotulo, icone, snippet in _FERRAMENTAS_MD
                 ], wrap=True, spacing=8, run_spacing=8))

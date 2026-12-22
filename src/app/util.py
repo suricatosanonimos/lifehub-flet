@@ -21,6 +21,59 @@ DIAS_SEMANA_LONGO = [
     "sexta-feira", "sábado", "domingo",
 ]
 
+# Month/weekday names per interface language (app/i18n.py). The pt-BR
+# lists above stay the default; en/es only change display formatting.
+_MESES_I18N = {
+    "en": ["January", "February", "March", "April", "May", "June",
+           "July", "August", "September", "October", "November",
+           "December"],
+    "es": ["enero", "febrero", "marzo", "abril", "mayo", "junio",
+           "julio", "agosto", "septiembre", "octubre", "noviembre",
+           "diciembre"],
+}
+_MESES_CURTO_I18N = {
+    "en": ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    "es": ["ene", "feb", "mar", "abr", "may", "jun",
+           "jul", "ago", "sep", "oct", "nov", "dic"],
+}
+_DIAS_I18N = {
+    "en": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    "es": ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"],
+}
+_DIAS_LONGO_I18N = {
+    "en": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+           "Saturday", "Sunday"],
+    "es": ["lunes", "martes", "miércoles", "jueves", "viernes",
+           "sábado", "domingo"],
+}
+
+
+def _idioma() -> str:
+    try:
+        from app import i18n
+
+        return i18n.atual()
+    except Exception:
+        return "pt"
+
+
+def meses() -> list:
+    return _MESES_I18N.get(_idioma(), MESES)
+
+
+def meses_curto() -> list:
+    return _MESES_CURTO_I18N.get(_idioma(), MESES_CURTO)
+
+
+def dias_semana() -> list:
+    return _DIAS_I18N.get(_idioma(), DIAS_SEMANA)
+
+
+def dias_semana_longo() -> list:
+    return _DIAS_LONGO_I18N.get(_idioma(), DIAS_SEMANA_LONGO)
+
+
 PRIORIDADES = {
     "nenhuma": "Sem prioridade",
     "baixa": "Baixa",
@@ -40,6 +93,8 @@ def formatar_moeda_centavos(centavos) -> str:
     centavos = int(round(valor))
     sinal = "-" if centavos < 0 else ""
     reais, resto = divmod(abs(centavos), 100)
+    if _idioma() == "en":
+        return f"{sinal}R$ {reais:,}.{resto:02d}"
     inteiro = f"{reais:,}".replace(",", ".")
     return f"{sinal}R$ {inteiro},{resto:02d}"
 
@@ -62,6 +117,10 @@ def formatar_numero(valor) -> str:
         valor = 0.0
     if not math.isfinite(valor):
         valor = 0.0
+    if _idioma() == "en":
+        if valor == int(valor):
+            return f"{int(valor):,}"
+        return f"{valor:,.2f}".rstrip("0").rstrip(".")
     if valor == int(valor):
         return f"{int(valor):,}".replace(",", ".")
     texto = f"{valor:,.2f}"  # 1,234.50
@@ -128,18 +187,30 @@ def formatar_data(dia, com_ano: bool = False, longo: bool = False) -> str:
     dia = parse_data(dia)
     if dia is None:
         return ""
+    idioma = _idioma()
     if longo:
-        texto = (f"{DIAS_SEMANA_LONGO[dia.weekday()].capitalize()}, "
-                 f"{dia.day} de {MESES[dia.month - 1]}")
+        semana = dias_semana_longo()[dia.weekday()].capitalize()
+        mes = meses()[dia.month - 1]
+        if idioma == "en":
+            texto = f"{semana}, {mes} {dia.day}"
+            return texto + (f", {dia.year}" if com_ano else "")
+        texto = f"{semana}, {dia.day} de {mes}"
         return texto + (f" de {dia.year}" if com_ano else "")
-    texto = f"{dia.day:02d}/{dia.month:02d}"
+    if idioma == "en":
+        texto = f"{dia.month:02d}/{dia.day:02d}"
+    else:
+        texto = f"{dia.day:02d}/{dia.month:02d}"
     return texto + (f"/{dia.year}" if com_ano else "")
 
 
 def formatar_data_curta(dia) -> str:
     """'22 dez' — for strips and compact lists."""
     dia = parse_data(dia)
-    return f"{dia.day} {MESES_CURTO[dia.month - 1]}" if dia else ""
+    if not dia:
+        return ""
+    if _idioma() == "en":
+        return f"{meses_curto()[dia.month - 1]} {dia.day}"
+    return f"{dia.day} {meses_curto()[dia.month - 1]}"
 
 
 def formatar_quando(iso: str, hoje: date | None = None) -> str:
@@ -157,7 +228,7 @@ def formatar_quando(iso: str, hoje: date | None = None) -> str:
         return f"Amanhã{hora}"
     if dia == hoje - timedelta(days=1):
         return f"Ontem{hora}"
-    return f"{DIAS_SEMANA[dia.weekday()]}, {formatar_data(dia)}{hora}"
+    return f"{dias_semana()[dia.weekday()]}, {formatar_data(dia)}{hora}"
 
 
 def rotulo_contagem(dia, hoje: date | None = None) -> str:

@@ -31,14 +31,17 @@ def notificar(page, mensagem: str, icone=ft.Icons.CHECK_CIRCLE):
     try:
         page.show_dialog(
             ft.SnackBar(
-                ft.Row(
-                    controls=[
-                        ft.Icon(icone, color=ft.Colors.ON_SURFACE),
-                        ft.Text(mensagem, color=ft.Colors.ON_SURFACE,
-                                expand=True),
-                    ],
-                    spacing=10,
-                ),
+                ft.Semantics(
+                    label=mensagem, live_region=True,
+                    content=ft.Row(
+                        controls=[
+                            ft.Icon(icone, color=ft.Colors.ON_SURFACE),
+                            ft.Text(mensagem,
+                                    color=ft.Colors.ON_SURFACE,
+                                    expand=True),
+                        ],
+                        spacing=10,
+                    )),
                 duration=3500,
                 behavior=ft.SnackBarBehavior.FLOATING,
                 show_close_icon=True,
@@ -124,14 +127,17 @@ def notificar_acao(page, mensagem: str, rotulo_acao: str, ao_clicar,
     try:
         page.show_dialog(
             ft.SnackBar(
-                ft.Row(
-                    controls=[
-                        ft.Icon(icone, color=ft.Colors.ON_SURFACE),
-                        ft.Text(mensagem, color=ft.Colors.ON_SURFACE,
-                                expand=True),
-                    ],
-                    spacing=10,
-                ),
+                ft.Semantics(
+                    label=mensagem, live_region=True,
+                    content=ft.Row(
+                        controls=[
+                            ft.Icon(icone, color=ft.Colors.ON_SURFACE),
+                            ft.Text(mensagem,
+                                    color=ft.Colors.ON_SURFACE,
+                                    expand=True),
+                        ],
+                        spacing=10,
+                    )),
                 action=ft.SnackBarAction(rotulo_acao, on_click=ao_clicar),
                 duration=6000,
                 behavior=ft.SnackBarBehavior.FLOATING,
@@ -207,7 +213,10 @@ def pontinho(cor: str, tamanho: int = 10) -> ft.Container:
 def cabecalho(icone, titulo_texto: str, subtitulo: str = "",
               cor=None, acoes=None) -> ft.Row:
     """Screen title: 24 semibold + gray subtitle; discreet badge."""
-    textos = [ft.Text(titulo_texto, size=24, weight=ft.FontWeight.W_600)]
+    textos = [ft.Semantics(
+        label=titulo_texto, header=True,
+        content=ft.Text(titulo_texto, size=24,
+                        weight=ft.FontWeight.W_600))]
     if subtitulo:
         textos.append(
             ft.Text(subtitulo, size=13.5,
@@ -333,8 +342,10 @@ botao_principal = botao_primario
 
 def chip_filtro(rotulo: str, selecionado: bool, on_click,
                 cor=None) -> ft.Chip:
+    # Flutter announces a Chip as a button with its selected state;
+    # tooltip carries the same label for TalkBack/long-press.
     return ft.Chip(
-        label=ft.Text(rotulo),
+        label=ft.Text(rotulo), tooltip=rotulo,
         leading=pontinho(cor, 12) if cor else None,
         selected=selecionado,
         show_checkmark=False,
@@ -356,15 +367,20 @@ def _fracao(valor) -> float:
 def barra_progresso(valor: float, cor=None, altura: int = 8) -> ft.ProgressBar:
     """value between 0 and 1 (clamped here so layout never breaks)."""
     valor = _fracao(valor)
-    return ft.ProgressBar(value=valor, bar_height=altura,
-                          border_radius=altura / 2, color=cor)
+    return ft.ProgressBar(
+        value=valor, bar_height=altura, border_radius=altura / 2,
+        color=cor, semantics_label=f"{round(valor * 100)}%",
+        semantics_value=f"{round(valor * 100)}%")
 
 
 def anel_progresso(valor: float, rotulo: str = "", tamanho: int = 64,
                    cor=None) -> ft.Stack:
     """Progress ring with a center label (e.g. '75%')."""
     valor = _fracao(valor)
-    return ft.Stack(
+    return ft.Semantics(
+        label=rotulo or f"{round(valor * 100)}%",
+        value=f"{round(valor * 100)}%",
+        content=ft.Stack(
         controls=[
             ft.ProgressRing(value=valor, width=tamanho, height=tamanho,
                             stroke_width=max(5, tamanho // 10), color=cor),
@@ -376,8 +392,8 @@ def anel_progresso(valor: float, rotulo: str = "", tamanho: int = 64,
                                 weight=ft.FontWeight.W_600),
             ),
         ],
-        width=tamanho, height=tamanho,
-    )
+            width=tamanho, height=tamanho,
+        ))
 
 
 def item_lista(titulo: str, subtitulo: str = "", icone=None, cor=None,
@@ -398,7 +414,7 @@ def item_lista(titulo: str, subtitulo: str = "", icone=None, cor=None,
         trailing if trailing is not None else ft.Icon(
             ft.Icons.CHEVRON_RIGHT, color=ft.Colors.ON_SURFACE_VARIANT)
     )
-    return ft.Container(
+    linha = ft.Container(
         padding=ft.Padding.symmetric(vertical=10, horizontal=12),
         border_radius=RAIO,
         ink=bool(on_click),
@@ -406,6 +422,12 @@ def item_lista(titulo: str, subtitulo: str = "", icone=None, cor=None,
         content=ft.Row(controls=controles, spacing=12,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
+    if on_click:
+        # TalkBack: one button node with title + subtitle, instead of
+        # reading icon, texts and chevron as separate stops.
+        rotulo = titulo + (f". {subtitulo}" if subtitulo else "")
+        return ft.Semantics(label=rotulo, button=True, content=linha)
+    return linha
 
 
 def lista_itens(itens, limite: int = 50) -> ft.Card:
@@ -464,8 +486,10 @@ def seletor_cor(atual: str, ao_escolher, cores=None) -> ft.Row:
                 if indice < len(tema.NOMES_CORES) else f"Cor {indice + 1}")
         escolhida = cor == atual
         botoes.append(ft.Column(controls=[
-            ft.Container(
-                width=48, height=48, border_radius=24, bgcolor=cor,
+            ft.Semantics(
+                label=f"Cor {nome}", button=True, selected=escolhida,
+                content=ft.Container(
+                    width=48, height=48, border_radius=24, bgcolor=cor,
                 alignment=ft.Alignment.CENTER, ink=True,
                 tooltip=f"Cor {nome}",
                 border=ft.Border.all(
@@ -473,8 +497,9 @@ def seletor_cor(atual: str, ao_escolher, cores=None) -> ft.Row:
                     ft.Colors.ON_SURFACE if escolhida
                     else ft.Colors.OUTLINE_VARIANT),
                 on_click=lambda e, c=cor: ao_escolher(c),
-                content=ft.Icon(ft.Icons.CHECK, color=_cor_sobre(cor),
-                                size=22) if escolhida else None),
+                    content=ft.Icon(ft.Icons.CHECK,
+                                    color=_cor_sobre(cor),
+                                    size=22) if escolhida else None)),
             ft.Text(nome, size=11,
                     color=ft.Colors.ON_SURFACE if escolhida
                     else ft.Colors.ON_SURFACE_VARIANT,
