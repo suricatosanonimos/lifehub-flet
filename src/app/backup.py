@@ -472,3 +472,233 @@ def _mesclar(banco, dados: dict, contagem: dict):
             mapa[tabela][linha_original["id"]] = novo_id
             inseridas += 1
         contagem[tabela] = inseridas
+
+
+# ------------------------------------------------- friendly backup file
+# The user sees ONE file, "meu-dia-backup-AAAA-MM-DD.meudia", shared or
+# saved through the Android sheet. Inside it is a zip with a small
+# manifest + the structured package above (dados.json), optionally
+# encrypted with a password the user chooses (PBKDF2-HMAC-SHA256 key
+# derivation + the same AES-256-GCM envelope as the local database,
+# app/cripto.py). Legacy plain-JSON backups keep importing.
+EXTENSAO_BACKUP = ".meudia"
+_NOME_MANIFESTO = "manifesto.json"
+_NOME_DADOS = "dados.json"
+_NOME_DADOS_CIFRADOS = "dados.cifrado"
+_CONTEXTO_BACKUP = b"meu-dia/backup/v1"
+_ITERACOES_SENHA = 200_000
+# Zip-bomb / wrong-file guard for the inner payload.
+LIMITE_DESCOMPRIMIDO = 200 * 1024 * 1024
+
+# Config keys for the gentle reminder. Deliberately NOT in
+# CHAVES_CONFIG_BACKUP: each device tracks its own last backup.
+CHAVE_ULTIMO_BACKUP = "backup_ultimo_em"
+CHAVE_LEMBRETE_DISPENSADO = "backup_lembrete_dispensado_em"
+DIAS_LEMBRETE_BACKUP = 30
+
+# Friendly labels for the import preview (pt-BR, user-facing).
+ROTULOS_TABELAS = {
+    "tarefas": "tarefas", "notas": "notas", "flashcards": "cartões",
+    "eventos": "compromissos", "habitos": "hábitos",
+    "objetivos": "objetivos", "materias": "matérias",
+    "listas": "listas", "baralhos": "baralhos",
+    "financas_transacoes": "lançamentos", "humor": "dias de humor",
+    "aniversarios": "aniversários", "vencimentos": "vencimentos",
+    "sessoes_foco": "sessões de foco",
+}
+
+
+class SenhaNecessaria(ValueError):
+    """Backup is password-protected; ask the user for the password."""
+
+
+def nome_arquivo_backup(quando: datetime | None = None) -> str:
+    """Friendly dated file name, e.g. meu-dia-backup-2026-12-22.meudia."""
+    quando = quando or datetime.now()
+    return f"meu-dia-backup-{quando:%Y-%m-%d}{EXTENSAO_BACKUP}"
+
+
+def _chave_da_senha(senha: str, sal: bytes, iteracoes: int) -> bytes:
+    import hashlib
+
+    return hashlib.pbkdf2_hmac(
+        "sha256", senha.encode("utf-8"), sal, iteracoes, dklen=32)
+
+
+def exportar_arquivo(banco, senha: str | None = None) -> bytes:
+    """Build the .meudia file bytes (optionally password-protected)."""
+    import base64
+    import io
+    import secrets
+    import zipfile
+
+    pacote = exportar(banco)
+    bruto = json.dumps(pacote, ensure_ascii=False).encode("utf-8")
+    manifesto = {
+        "formato": "meu-dia-backup-arquivo",
+        "versao": 1,
+        "exportado_em": pacote["exportado_em"],
+        "protegido": bool(senha),
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        if senha:
+            from app import cripto
+
+            sal = secrets.token_bytes(16)
+            chave = _chave_da_senha(senha, sal, _ITERACOES_SENHA)
+            manifesto["sal"] = base64.b64encode(sal).decode("ascii")
+            manifesto["iteracoes"] = _ITERACOES_SENHA
+            zf.writestr(_NOME_DADOS_CIFRADOS, cripto.cifrar_bytes(
+                chave, bruto, _CONTEXTO_BACKUP))
+        else:
+            zf.writestr(_NOME_DADOS, bruto)
+        zf.writestr(_NOME_MANIFESTO, json.dumps(manifesto))
+    return buffer.getvalue()
+
+
+def _ler_zip(dados: bytes, senha: str | None) -> dict:
+    import base64
+    import io
+    import zipfile
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(dados))
+        nomes = set(zf.namelist())
+    except zipfile.BadZipFile:
+        raise ValueError(
+            "Este arquivo não é um backup do Meu Dia.") from None
+    if _NOME_MANIFESTO not in nomes:
+        raise ValueError("Este arquivo não é um backup do Meu Dia.")
+    try:
+        manifesto = json.loads(zf.read(_NOME_MANIFESTO))
+    except (ValueError, KeyError, RuntimeError):
+        raise ValueError("Arquivo de backup inválido.") from None
+    if not isinstance(manifesto, dict) \
+            or manifesto.get("formato") != "meu-dia-backup-arquivo":
+        raise ValueError("Este arquivo não é um backup do Meu Dia.")
+
+    def _extrair(nome: str) -> bytes:
+        info = zf.getinfo(nome)
+        if info.file_size > LIMITE_DESCOMPRIMIDO:
+            raise ValueError(
+                "Este backup é grande demais. Confira o arquivo.")
+        return zf.read(nome)
+
+    if manifesto.get("protegido"):
+        if not senha:
+            raise SenhaNecessaria(
+                "Este backup é protegido por senha. "
+                "Digite a senha para abrir.")
+        from app import cripto
+
+        try:
+            sal = base64.b64decode(manifesto["sal"])
+            iteracoes = int(manifesto.get("iteracoes")
+                            or _ITERACOES_SENHA)
+            if not 10_000 <= iteracoes <= 2_000_000:
+                raise ValueError
+            bruto = cripto.decifrar_bytes(
+                _chave_da_senha(senha, sal, iteracoes),
+                _extrair(_NOME_DADOS_CIFRADOS), _CONTEXTO_BACKUP)
+        except SenhaNecessaria:
+            raise
+        except Exception:
+            raise ValueError(
+                "Senha errada ou arquivo danificado. "
+                "Nada foi alterado.") from None
+    else:
+        if _NOME_DADOS not in nomes:
+            raise ValueError("Arquivo de backup inválido.")
+        bruto = _extrair(_NOME_DADOS)
+    try:
+        return json.loads(bruto)
+    except (ValueError, UnicodeDecodeError):
+        raise ValueError("Arquivo de backup inválido.") from None
+
+
+def ler_arquivo(dados, senha: str | None = None) -> dict:
+    """Read a backup file (.meudia or legacy JSON) into the package.
+
+    Raises SenhaNecessaria for a protected file opened without a
+    password, ValueError (friendly, pt-BR) for anything invalid.
+    """
+    if isinstance(dados, str):
+        dados = dados.encode("utf-8")
+    if not isinstance(dados, (bytes, bytearray)) or not dados:
+        raise ValueError("Este arquivo não é um backup do Meu Dia.")
+    dados = bytes(dados)
+    if dados[:2] == b"PK":  # zip container = .meudia
+        return _ler_zip(dados, senha)
+    # Legacy backup: plain JSON text from older versions.
+    try:
+        pacote = json.loads(dados.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise ValueError(
+            "Este arquivo não é um backup do Meu Dia.") from None
+    if not isinstance(pacote, dict) or pacote.get("formato") != FORMATO:
+        raise ValueError("Este arquivo não é um backup do Meu Dia.")
+    return pacote
+
+
+def previa(banco, dados, senha: str | None = None) -> dict:
+    """Preview for the import confirmation screen; changes nothing.
+
+    Returns {exportado_em, protegido, total, itens: [(label, count)]}
+    with only non-empty friendly categories, fully validated first.
+    """
+    pacote = ler_arquivo(dados, senha)
+    contagem = contar_registros(banco, pacote)  # full validation
+    itens = [(ROTULOS_TABELAS[tabela], contagem[tabela])
+             for tabela in ROTULOS_TABELAS if contagem.get(tabela)]
+    return {
+        "exportado_em": pacote.get("exportado_em") or "",
+        "protegido": bool(senha),
+        "total": sum(contagem.values()),
+        "itens": itens,
+        "pacote": pacote,
+    }
+
+
+# ------------------------------------------------------- gentle reminder
+def registrar_backup_feito(banco, quando: datetime | None = None):
+    quando = quando or datetime.now()
+    banco.salvar_config(CHAVE_ULTIMO_BACKUP,
+                        quando.isoformat(timespec="seconds"))
+
+
+def dispensar_lembrete(banco, quando: datetime | None = None):
+    quando = quando or datetime.now()
+    banco.salvar_config(CHAVE_LEMBRETE_DISPENSADO,
+                        quando.isoformat(timespec="seconds"))
+
+
+def _data_config(banco, chave: str):
+    bruto = banco.obter_config(chave, "")
+    try:
+        return datetime.fromisoformat(bruto) if bruto else None
+    except ValueError:
+        return None
+
+
+def deve_lembrar_backup(banco, hoje: datetime | None = None) -> bool:
+    """True when a soft backup reminder is due (never nagging).
+
+    Due when the user actually has data and the last backup (or the
+    last dismissal) is 30+ days old — or no backup was ever made.
+    """
+    hoje = hoje or datetime.now()
+    with banco._lock:
+        total = sum(
+            banco.conexao.execute(
+                f"SELECT COUNT(*) FROM {tabela}").fetchone()[0]
+            for tabela in ("tarefas", "notas", "flashcards", "eventos",
+                           "financas_transacoes"))
+    if total == 0:
+        return False
+    ultimo = _data_config(banco, CHAVE_ULTIMO_BACKUP)
+    dispensado = _data_config(banco, CHAVE_LEMBRETE_DISPENSADO)
+    referencia = max([d for d in (ultimo, dispensado) if d], default=None)
+    if referencia is None:
+        return True
+    return (hoje - referencia).days >= DIAS_LEMBRETE_BACKUP
