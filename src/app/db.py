@@ -47,6 +47,10 @@ class Banco:
                 erros INTEGER NOT NULL DEFAULT 0,
                 criado_em TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS config (
+                chave TEXT PRIMARY KEY,
+                valor TEXT NOT NULL DEFAULT ''
+            );
             CREATE TABLE IF NOT EXISTS eventos (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 titulo TEXT NOT NULL,
@@ -196,3 +200,19 @@ class Banco:
             "SELECT * FROM eventos WHERE dia >= ? ORDER BY dia, hora LIMIT ?",
             (date.today().isoformat(), limite),
         ).fetchall()
+
+
+    # ---------- Configurações (ex.: provedor e API key da IA) ----------
+    def obter_config(self, chave: str, padrao: str = "") -> str:
+        linha = self.conexao.execute(
+            "SELECT valor FROM config WHERE chave = ?", (chave,)
+        ).fetchone()
+        return linha[0] if linha else padrao
+
+    def salvar_config(self, chave: str, valor: str):
+        self.conexao.execute(
+            "INSERT INTO config (chave, valor) VALUES (?, ?)"
+            " ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor",
+            (chave, valor),
+        )
+        self.conexao.commit()

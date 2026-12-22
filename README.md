@@ -16,6 +16,12 @@ aparelho (pasta privada do app, via `FLET_APP_STORAGE_DATA`).
 - **Calendário** — mês atual, compromissos por dia (criar, listar, excluir).
 - **Pomodoro** — timer de foco (25 min + 5 min de pausa) associável a
   qualquer tarefa; o tempo focado é somado à tarefa no SQLite.
+- **IA (chat + MCP)** — assistente com Gemini ou GPT usando a sua API key
+  (guardada só no aparelho, nas Configurações da aba IA). O chat tira
+  dúvidas, gera flashcards a partir de um texto e usa as ferramentas do
+  app (criar/consultar tarefas, notas, flashcards e eventos) via
+  chamadas de ferramenta no estilo MCP — o registro de ferramentas em
+  `src/app/tools.py` está pronto para virar um servidor MCP completo.
 
 ## Rodar no GitHub Codespaces
 
@@ -65,7 +71,9 @@ lifehub-flet/
 ├── src/
 │   ├── main.py                    # entrada do app + navegação (abas)
 │   └── app/
-│       ├── db.py                  # SQLite local (tarefas, notas, flashcards, eventos)
+│       ├── db.py                  # SQLite local (tarefas, notas, flashcards, eventos, config)
+│       ├── ia.py                  # Gemini/GPT via API key + chat com ferramentas
+│       ├── tools.py               # ferramentas do app p/ IA (estrutura MCP)
 │       └── views.py               # telas: Início, Tarefas, Notas, Flashcards,
 │                                  #        Calendário e Pomodoro
 ├── tests/test_db.py               # testes do banco

@@ -17,6 +17,7 @@ ABAS = [
     (ft.Icons.SCHOOL, "Flashcards"),
     (ft.Icons.CALENDAR_MONTH, "Calendário"),
     (ft.Icons.TIMER, "Pomodoro"),
+    (ft.Icons.SMART_TOY, "IA"),
 ]
 
 
@@ -57,8 +58,10 @@ def main(page: ft.Page):
             conteudo.content = views.tela_flashcards(page, banco, lambda: mostrar(3))
         elif indice == 4:
             conteudo.content = views.tela_calendario(page, banco, lambda: mostrar(4))
-        else:
+        elif indice == 5:
             conteudo.content = views.tela_pomodoro(page, banco, lambda: mostrar(5))
+        else:
+            conteudo.content = views.tela_ia(page, banco, lambda: mostrar(6))
         page.update()
 
     page.navigation_bar = ft.NavigationBar(

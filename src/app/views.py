@@ -594,3 +594,109 @@ def tela_pomodoro(page, banco, atualizar) -> ft.Column:
     return ft.Column(controls=controles, spacing=14,
                      horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                      scroll=ft.ScrollMode.AUTO)
+
+
+# ---------------------------------------------------------------- IA
+def tela_ia(page, banco, atualizar) -> ft.Column:
+    from app import ia
+
+    provedor = ft.Dropdown(
+        label="Provedor de IA",
+        value=banco.obter_config("ia_provedor", "gemini"),
+        options=[
+            ft.DropdownOption(key="gemini", text="Gemini (Google)"),
+            ft.DropdownOption(key="gpt", text="GPT (OpenAI)"),
+        ],
+        expand=True,
+    )
+    chave = ft.TextField(
+        label="API key (fica só neste aparelho)",
+        value=banco.obter_config("ia_chave", ""),
+        password=True,
+        can_reveal_password=True,
+        expand=True,
+    )
+    status = ft.Text("", size=13, color=ft.Colors.GREY_700)
+
+    def salvar_config(e):
+        banco.salvar_config("ia_provedor", provedor.value)
+        banco.salvar_config("ia_chave", chave.value.strip())
+        status.value = "Configuração salva neste aparelho. ✅"
+        page.update()
+
+    texto_base = ft.TextField(
+        label="Texto para virar flashcards (cole o conteúdo da prova)",
+        multiline=True, min_lines=4, max_lines=8,
+    )
+    pergunta_chat = ft.TextField(label="Pergunte algo para a IA", expand=True)
+    resposta = ft.Text("", size=15, selectable=True)
+
+    def gerar(e):
+        status.value = "Gerando flashcards…"
+        page.update()
+        try:
+            cartoes = ia.gerar_flashcards(
+                provedor.value, chave.value.strip(), texto_base.value
+            )
+            for pergunta, resp in cartoes:
+                banco.criar_flashcard(pergunta, resp)
+            status.value = (
+                f"{len(cartoes)} cartão(ões) criado(s)! "
+                "Veja na aba Flashcards. 🎉"
+            )
+        except ia.ErroIA as erro:
+            status.value = f"Erro: {erro}"
+        page.update()
+
+    def conversar(e):
+        if not pergunta_chat.value.strip():
+            return
+        status.value = "Pensando…"
+        page.update()
+        try:
+            from app.tools import registro
+
+            resposta.value = ia.conversar_com_ferramentas(
+                provedor.value,
+                chave.value.strip(),
+                pergunta_chat.value,
+                registro(banco),
+            )
+            status.value = ""
+        except ia.ErroIA as erro:
+            status.value = f"Erro: {erro}"
+        page.update()
+
+    pergunta_chat.on_submit = conversar
+    return ft.Column(
+        controls=[
+            titulo("Assistente de IA"),
+            ft.Text("Configurações", size=18, weight=ft.FontWeight.BOLD),
+            ft.Row(controls=[provedor]),
+            ft.Row(controls=[chave]),
+            ft.FilledButton("Salvar configuração", icon=ft.Icons.SAVE,
+                            on_click=salvar_config),
+            ft.Text(
+                "A chave fica guardada só no banco local deste aparelho — "
+                "nunca vai para o código nem para o repositório.",
+                size=12, color=ft.Colors.GREY_600,
+            ),
+            ft.Divider(),
+            ft.Text("Gerar flashcards com IA", size=18,
+                    weight=ft.FontWeight.BOLD),
+            texto_base,
+            ft.FilledButton("Gerar flashcards", icon=ft.Icons.AUTO_AWESOME,
+                            on_click=gerar),
+            ft.Divider(),
+            ft.Text("Chat com a IA (ela pode usar suas tarefas, notas, flashcards e calendário)", size=18, weight=ft.FontWeight.BOLD),
+            ft.Row(controls=[
+                pergunta_chat,
+                ft.FilledButton("Enviar", icon=ft.Icons.SEND,
+                                on_click=conversar),
+            ]),
+            resposta,
+            status,
+        ],
+        spacing=12,
+        scroll=ft.ScrollMode.AUTO,
+    )
