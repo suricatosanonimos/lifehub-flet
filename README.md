@@ -1,8 +1,21 @@
 # LifeHub em Flet (Python)
 
-Projeto de aplicativo mobile feito com [Flet](https://flet.dev) em Python,
-inspirado no LifeHub. Por enquanto é só a estrutura do projeto e a página
-inicial — as funcionalidades vêm depois.
+Aplicativo mobile feito com [Flet](https://flet.dev) em Python, inspirado no
+LifeHub, **otimizado para Android** — celular e tablet (ex.: MatePad SE de
+~10,4"): layout responsivo que aproveita a largura do tablet e alvos de
+toque grandes. Tudo em português, dados salvos em **SQLite local** no
+aparelho (pasta privada do app, via `FLET_APP_STORAGE_DATA`).
+
+## Funcionalidades
+
+- **Início** — resumo do dia: tarefas pendentes e próximos compromissos.
+- **Tarefas** — criar, marcar como feita e excluir.
+- **Notas** — criar, abrir/editar e excluir.
+- **Flashcards** — revisão de prova: cartões de pergunta/resposta, virar o
+  cartão e marcar acertei/errei (contadores salvos).
+- **Calendário** — mês atual, compromissos por dia (criar, listar, excluir).
+- **Pomodoro** — timer de foco (25 min + 5 min de pausa) associável a
+  qualquer tarefa; o tempo focado é somado à tarefa no SQLite.
 
 ## Rodar no GitHub Codespaces
 
@@ -15,8 +28,7 @@ inicial — as funcionalidades vêm depois.
    .venv/bin/python main.py
    ```
 
-5. A porta **8550** é encaminhada automaticamente e o navegador abre a
-   página inicial do app.
+5. A porta **8550** é encaminhada automaticamente e o navegador abre o app.
 
 ## Rodar localmente
 
@@ -28,14 +40,36 @@ python -m venv .venv
 
 Depois abra http://localhost:8550 no navegador.
 
+## Build do APK Android
+
+O GitHub Actions gera o APK a cada push na `main` (workflow
+`.github/workflows/build-apk.yml`): baixe em **Actions → Build APK (Flet) →
+artefato `lifehub-flet-apk`**.
+
+Para gerar na sua máquina (precisa de JDK e Android SDK, que o Flet instala
+sozinho na primeira vez):
+
+```bash
+.venv/bin/flet build apk
+```
+
+O APK sai em `build/apk/`.
+
 ## Estrutura
 
 ```
 lifehub-flet/
-├── main.py                        # página inicial do app
+├── main.py                        # atalho para rodar da raiz (Codespace/local)
+├── pyproject.toml                 # metadados e config do flet build (nome: LifeHub)
 ├── requirements.txt               # dependências (Flet)
-├── .devcontainer/
-│   └── devcontainer.json          # ambiente do Codespaces (venv + porta 8550)
-├── .gitignore
+├── src/
+│   ├── main.py                    # entrada do app + navegação (abas)
+│   └── app/
+│       ├── db.py                  # SQLite local (tarefas, notas, flashcards, eventos)
+│       └── views.py               # telas: Início, Tarefas, Notas, Flashcards,
+│                                  #        Calendário e Pomodoro
+├── tests/test_db.py               # testes do banco
+├── .github/workflows/build-apk.yml
+├── .devcontainer/devcontainer.json
 └── README.md
 ```

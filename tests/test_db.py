@@ -1,0 +1,66 @@
+"""Testes do banco SQLite do LifeHub (sem interface)."""
+
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+
+from app.db import Banco  # noqa: E402
+
+
+class TestBanco(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.banco = Banco(os.path.join(self.tmp.name, "teste.db"))
+
+    def tearDown(self):
+        self.banco.conexao.close()
+        self.tmp.cleanup()
+
+    def test_tarefas_e_pomodoro(self):
+        self.banco.criar_tarefa("Estudar matemática")
+        tarefa = self.banco.listar_tarefas()[0]
+        self.assertEqual(self.banco.tarefas_pendentes(), 1)
+        self.banco.registrar_foco(tarefa["id"], 1500)
+        tarefa = self.banco.listar_tarefas()[0]
+        self.assertEqual(tarefa["tempo_focado_segundos"], 1500)
+        self.banco.alternar_tarefa(tarefa["id"], True)
+        self.assertEqual(self.banco.tarefas_pendentes(), 0)
+        self.banco.excluir_tarefa(tarefa["id"])
+        self.assertEqual(self.banco.listar_tarefas(), [])
+
+    def test_notas(self):
+        nota_id = self.banco.criar_nota("Ideia", "conteúdo")
+        self.banco.atualizar_nota(nota_id, "Ideia 2", "novo")
+        nota = self.banco.listar_notas()[0]
+        self.assertEqual(nota["titulo"], "Ideia 2")
+        self.banco.excluir_nota(nota_id)
+        self.assertEqual(self.banco.listar_notas(), [])
+
+    def test_flashcards(self):
+        self.banco.criar_flashcard("2+2?", "4")
+        cartao = self.banco.listar_flashcards()[0]
+        self.banco.registrar_resposta(cartao["id"], True)
+        self.banco.registrar_resposta(cartao["id"], False)
+        cartao = self.banco.listar_flashcards()[0]
+        self.assertEqual((cartao["acertos"], cartao["erros"]), (1, 1))
+        self.banco.excluir_flashcard(cartao["id"])
+        self.assertEqual(self.banco.listar_flashcards(), [])
+
+    def test_eventos(self):
+        hoje = date.today()
+        self.banco.criar_evento("Prova", hoje + timedelta(days=1), "08:00")
+        self.assertEqual(len(self.banco.proximos_eventos()), 1)
+        self.assertEqual(
+            len(self.banco.listar_eventos_do_dia(hoje + timedelta(days=1))), 1
+        )
+        evento = self.banco.proximos_eventos()[0]
+        self.banco.excluir_evento(evento["id"])
+        self.assertEqual(self.banco.proximos_eventos(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

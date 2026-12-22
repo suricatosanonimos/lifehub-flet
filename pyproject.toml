@@ -1,0 +1,18 @@
+[project]
+name = "lifehub"
+version = "0.2.0"
+description = "LifeHub em Flet (Python): tarefas, notas, flashcards, calendário e Pomodoro, com SQLite local."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "flet==1.1.4",
+]
+
+[tool.flet]
+org = "br.com.suricatosanonimos"
+product = "LifeHub"
+company = "Suricatos Anônimos"
+copyright = "Copyright (C) 2026 by Suricatos Anônimos"
+
+[tool.flet.app]
+path = "src"
