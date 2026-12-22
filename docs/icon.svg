@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Meu Dia: sol nascendo atrás da página do calendário.
+       Mestre vetorial; PNGs derivados em docs/play-store/. -->
+  <defs>
+    <linearGradient id="ceu" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2456C8"/>
+      <stop offset="1" stop-color="#121C42"/>
+    </linearGradient>
+    <radialGradient id="brilho" cx="0.5" cy="0.42" r="0.36">
+      <stop offset="0" stop-color="#F2A93B" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#F2A93B" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#ceu)"/>
+  <rect width="1024" height="1024" fill="url(#brilho)"/>
+  <g stroke="#F2A93B" stroke-width="34" stroke-linecap="round">
+    <line x1="512.0" y1="225.0" x2="512.0" y2="145.0"/><line x1="614.5" y1="252.5" x2="637.0" y2="213.5"/><line x1="689.5" y1="327.5" x2="758.8" y2="287.5"/><line x1="717.0" y1="430.0" x2="762.0" y2="430.0"/><line x1="689.5" y1="532.5" x2="758.8" y2="572.5"/><line x1="614.5" y1="607.5" x2="637.0" y2="646.5"/><line x1="512.0" y1="635.0" x2="512.0" y2="715.0"/><line x1="409.5" y1="607.5" x2="387.0" y2="646.5"/><line x1="334.5" y1="532.5" x2="265.2" y2="572.5"/><line x1="307.0" y1="430.0" x2="262.0" y2="430.0"/><line x1="334.5" y1="327.5" x2="265.2" y2="287.5"/><line x1="409.5" y1="252.5" x2="387.0" y2="213.5"/>
+  </g>
+  <circle cx="512" cy="430" r="175" fill="#F7B731"/>
+  <circle cx="512" cy="430" r="140" fill="#FFCD54"/>
+  <rect x="212" y="470" width="600" height="410" rx="56" fill="#FFFFFF"/>
+  <path d="M212 526a56 56 0 0 1 56-56h488a56 56 0 0 1 56 56v74H212z" fill="#2456C8"/>
+  <g fill="#1B1F2A">
+    <rect x="304" y="415" width="52" height="130" rx="26"/>
+    <rect x="668" y="415" width="52" height="130" rx="26"/>
+  </g>
+  <circle cx="330" cy="505" r="13" fill="#FFFFFF"/>
+  <circle cx="694" cy="505" r="13" fill="#FFFFFF"/>
+  <circle cx="322" cy="678" r="24" fill="#DCE6FF"/><circle cx="449" cy="678" r="24" fill="#DCE6FF"/><circle cx="576" cy="678" r="24" fill="#DCE6FF"/><circle cx="703" cy="678" r="24" fill="#DCE6FF"/><circle cx="322" cy="770" r="24" fill="#DCE6FF"/><circle cx="449" cy="770" r="24" fill="#DCE6FF"/><circle cx="576" cy="770" r="24" fill="#DCE6FF"/><circle cx="703" cy="770" r="24" fill="#DCE6FF"/>
+  <polyline points="408,742 492,822 640,652" fill="none" stroke="#0C6B4A"
+            stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
