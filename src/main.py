@@ -13,6 +13,7 @@ from app import views
 ABAS = [
     (ft.Icons.HOME, "Início"),
     (ft.Icons.CHECK_CIRCLE, "Tarefas"),
+    (ft.Icons.FLAG, "Objetivos"),
     (ft.Icons.NOTE, "Notas"),
     (ft.Icons.SCHOOL, "Flashcards"),
     (ft.Icons.CALENDAR_MONTH, "Calendário"),
@@ -65,15 +66,17 @@ def main(page: ft.Page):
         elif indice == 1:
             conteudo.content = views.tela_tarefas(banco, lambda: mostrar(1))
         elif indice == 2:
-            conteudo.content = views.tela_notas(page, banco, lambda: mostrar(2))
+            conteudo.content = views.tela_objetivos(banco, lambda: mostrar(2))
         elif indice == 3:
-            conteudo.content = views.tela_flashcards(page, banco, lambda: mostrar(3))
+            conteudo.content = views.tela_notas(page, banco, lambda: mostrar(3))
         elif indice == 4:
-            conteudo.content = views.tela_calendario(page, banco, lambda: mostrar(4))
+            conteudo.content = views.tela_flashcards(page, banco, lambda: mostrar(4))
         elif indice == 5:
-            conteudo.content = views.tela_pomodoro(page, banco, lambda: mostrar(5))
+            conteudo.content = views.tela_calendario(page, banco, lambda: mostrar(5))
+        elif indice == 6:
+            conteudo.content = views.tela_pomodoro(page, banco, lambda: mostrar(6))
         else:
-            conteudo.content = views.tela_ia(page, banco, lambda: mostrar(6))
+            conteudo.content = views.tela_ia(page, banco, lambda: mostrar(7))
         page.update()
 
     page.navigation_bar = ft.NavigationBar(

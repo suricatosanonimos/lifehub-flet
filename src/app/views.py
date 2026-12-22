@@ -85,7 +85,7 @@ def tela_inicio(banco, ir_para) -> ft.Column:
         ft.Row(
             controls=[
                 ft.FilledButton("Nova tarefa", icon=ft.Icons.ADD, on_click=lambda e: ir_para(1)),
-                ft.FilledButton("Revisar flashcards", icon=ft.Icons.SCHOOL, on_click=lambda e: ir_para(3)),
+                ft.FilledButton("Revisar flashcards", icon=ft.Icons.SCHOOL, on_click=lambda e: ir_para(4)),
             ],
             wrap=True,
         ),
@@ -159,6 +159,86 @@ def tela_tarefas(banco, atualizar) -> ft.Column:
             )
         )
     return ft.Column(controls=controles, spacing=8, scroll=ft.ScrollMode.AUTO)
+
+
+# ---------------------------------------------------------------- Objetivos
+def tela_objetivos(banco, atualizar) -> ft.Column:
+    campo = ft.TextField(label="Novo objetivo", expand=True)
+    prazo = ft.Dropdown(
+        label="Prazo",
+        value="curto",
+        options=[
+            ft.DropdownOption(key="curto", text="Curto prazo"),
+            ft.DropdownOption(key="medio", text="Médio prazo"),
+            ft.DropdownOption(key="longo", text="Longo prazo"),
+        ],
+        width=200,
+    )
+
+    def adicionar(e):
+        if campo.value and campo.value.strip():
+            banco.criar_objetivo(campo.value, prazo.value)
+            atualizar()
+
+    campo.on_submit = adicionar
+    controles = [
+        titulo("Objetivos 🎯"),
+        ft.Text(
+            "Organize sua rotina e seus planos: curto, médio e longo prazo.",
+            size=14, color=ft.Colors.GREY_700,
+        ),
+        ft.Row(controls=[campo, prazo]),
+        ft.FilledButton("Adicionar objetivo", icon=ft.Icons.ADD,
+                        on_click=adicionar),
+    ]
+    rotulos = {
+        "curto": "Curto prazo (dias/semanas)",
+        "medio": "Médio prazo (meses)",
+        "longo": "Longo prazo (anos)",
+    }
+    for chave, rotulo in rotulos.items():
+        objetivos = banco.listar_objetivos(chave)
+        controles.append(
+            ft.Text(rotulo, size=18, weight=ft.FontWeight.BOLD)
+        )
+        if not objetivos:
+            controles.append(vazio("Nenhum objetivo aqui ainda."))
+        for objetivo in objetivos:
+            concluido = bool(objetivo["concluido"])
+
+            def alternar(e, oid=objetivo["id"]):
+                banco.alternar_objetivo(oid, e.control.value)
+                atualizar()
+
+            def excluir(e, oid=objetivo["id"]):
+                banco.excluir_objetivo(oid)
+                atualizar()
+
+            controles.append(
+                ft.Row(
+                    controls=[
+                        ft.Checkbox(value=concluido, on_change=alternar),
+                        ft.Text(
+                            objetivo["titulo"],
+                            size=16,
+                            expand=True,
+                            style=ft.TextStyle(
+                                decoration=(
+                                    ft.TextDecoration.LINE_THROUGH
+                                    if concluido
+                                    else None
+                                ),
+                                color=ft.Colors.GREY_500 if concluido else None,
+                            ),
+                        ),
+                        ft.IconButton(
+                            ft.Icons.DELETE, tooltip="Excluir",
+                            on_click=excluir,
+                        ),
+                    ]
+                )
+            )
+    return ft.Column(controls=controles, spacing=10, scroll=ft.ScrollMode.AUTO)
 
 
 # ---------------------------------------------------------------- Notas

@@ -92,6 +92,19 @@ class TestBanco(unittest.TestCase):
             self.banco.marcar_notificado(vencido["tipo"], vencido["id"])
         self.assertEqual(self.banco.lembretes_vencidos(agora), [])
 
+    def test_objetivos(self):
+        self.banco.criar_objetivo("Ler 10 páginas", "curto")
+        self.banco.criar_objetivo("Passar no ENEM", "medio")
+        self.banco.criar_objetivo("Comprar uma casa", "longo")
+        self.banco.criar_objetivo("Prazo estranho", "ontem")  # vira curto
+        self.assertEqual(len(self.banco.listar_objetivos()), 4)
+        self.assertEqual(len(self.banco.listar_objetivos("curto")), 2)
+        objetivo = self.banco.listar_objetivos("medio")[0]
+        self.banco.alternar_objetivo(objetivo["id"], True)
+        self.assertTrue(self.banco.listar_objetivos("medio")[0]["concluido"])
+        self.banco.excluir_objetivo(objetivo["id"])
+        self.assertEqual(self.banco.listar_objetivos("medio"), [])
+
     def test_eventos(self):
         hoje = date.today()
         self.banco.criar_evento("Prova", hoje + timedelta(days=1), "08:00")

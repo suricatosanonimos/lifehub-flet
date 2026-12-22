@@ -29,6 +29,7 @@ class TestFerramentas(unittest.TestCase):
             {
                 "criar_tarefa", "listar_tarefas", "criar_nota",
                 "criar_flashcard", "criar_evento", "proximos_eventos",
+                "criar_objetivo", "listar_objetivos",
             },
         )
         for info in self.ferramentas.values():

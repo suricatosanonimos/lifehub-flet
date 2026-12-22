@@ -39,6 +39,18 @@ def registro(banco) -> dict:
                 titulo, date.fromisoformat(dia), hora
             ),
         },
+        "criar_objetivo": {
+            "descricao": "Cria um objetivo de curto, médio (medio) ou longo prazo.",
+            "parametros": {"titulo": "objetivo", "prazo": "curto|medio|longo"},
+            "executar": lambda titulo, prazo="curto": banco.criar_objetivo(
+                titulo, prazo
+            ),
+        },
+        "listar_objetivos": {
+            "descricao": "Lista os objetivos (curto, médio e longo prazo).",
+            "parametros": {},
+            "executar": lambda: [dict(o) for o in banco.listar_objetivos()],
+        },
         "proximos_eventos": {
             "descricao": "Lista os próximos compromissos do calendário.",
             "parametros": {},

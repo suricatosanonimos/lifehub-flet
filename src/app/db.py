@@ -51,6 +51,13 @@ class Banco:
                 chave TEXT PRIMARY KEY,
                 valor TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS objetivos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                titulo TEXT NOT NULL,
+                prazo TEXT NOT NULL DEFAULT 'curto',
+                concluido INTEGER NOT NULL DEFAULT 0,
+                criado_em TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS eventos (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 titulo TEXT NOT NULL,
@@ -307,5 +314,45 @@ class Banco:
         tabela = "tarefas" if tipo == "tarefa" else "eventos"
         self.conexao.execute(
             f"UPDATE {tabela} SET notificado = 1 WHERE id = ?", (item_id,)
+        )
+        self.conexao.commit()
+
+
+    # ---------- Objetivos (curto / médio / longo prazo) ----------
+    PRAZOS = ("curto", "medio", "longo")
+
+    def listar_objetivos(self, prazo: str | None = None):
+        if prazo in self.PRAZOS:
+            return self.conexao.execute(
+                "SELECT * FROM objetivos WHERE prazo = ?"
+                " ORDER BY concluido, id DESC",
+                (prazo,),
+            ).fetchall()
+        return self.conexao.execute(
+            "SELECT * FROM objetivos ORDER BY concluido, id DESC"
+        ).fetchall()
+
+    def criar_objetivo(self, titulo: str, prazo: str = "curto"):
+        prazo = prazo if prazo in self.PRAZOS else "curto"
+        self.conexao.execute(
+            "INSERT INTO objetivos (titulo, prazo, criado_em) VALUES (?, ?, ?)",
+            (
+                titulo.strip(),
+                prazo,
+                datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+        self.conexao.commit()
+
+    def alternar_objetivo(self, objetivo_id: int, concluido: bool):
+        self.conexao.execute(
+            "UPDATE objetivos SET concluido = ? WHERE id = ?",
+            (1 if concluido else 0, objetivo_id),
+        )
+        self.conexao.commit()
+
+    def excluir_objetivo(self, objetivo_id: int):
+        self.conexao.execute(
+            "DELETE FROM objetivos WHERE id = ?", (objetivo_id,)
         )
         self.conexao.commit()
