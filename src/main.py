@@ -8,7 +8,7 @@ Build Android:                  flet build apk
 import flet as ft
 
 from app.db import Banco
-from app import layout, views
+from app import layout, tema, views
 
 ABAS = [
     (ft.Icons.HOME, "Início"),
@@ -38,14 +38,8 @@ def main(page: ft.Page):
     # No tablet o conteúdo usa até 900px de largura, centralizado;
     # no celular ocupa a tela toda. Alvos de toque grandes via tema.
     page.padding = 16
-    page.theme = ft.Theme(
-        visual_density=ft.VisualDensity.COMFORTABLE,
-        color_scheme_seed=ft.Colors.TEAL,
-    )
-    page.dark_theme = ft.Theme(
-        visual_density=ft.VisualDensity.COMFORTABLE,
-        color_scheme_seed=ft.Colors.TEAL,
-    )
+    page.theme = tema.construir_tema(escuro=False)
+    page.dark_theme = tema.construir_tema(escuro=True)
 
     # Orientação livre no Android: vertical e horizontal, sem trava.
     # (No pyproject não há nenhuma trava de retrato; aqui liberamos as
@@ -72,7 +66,8 @@ def main(page: ft.Page):
     # no celular e no tablet em pé. As duas apontam para mostrar().
     rail = ft.NavigationRail(
         destinations=[
-            ft.NavigationRailDestination(icon=icone, label=rotulo)
+            ft.NavigationRailDestination(
+                icon=icone, selected_icon=icone, label=rotulo)
             for icone, rotulo in ABAS
         ],
         selected_index=0,
@@ -102,11 +97,11 @@ def main(page: ft.Page):
         page.navigation_bar.selected_index = indice
         rail.selected_index = indice
         if indice == 0:
-            conteudo.content = views.tela_inicio(banco, mostrar)
+            conteudo.content = views.tela_inicio(page, banco, mostrar)
         elif indice == 1:
-            conteudo.content = views.tela_tarefas(banco, lambda: mostrar(1))
+            conteudo.content = views.tela_tarefas(page, banco, lambda: mostrar(1))
         elif indice == 2:
-            conteudo.content = views.tela_objetivos(banco, lambda: mostrar(2))
+            conteudo.content = views.tela_objetivos(page, banco, lambda: mostrar(2))
         elif indice == 3:
             conteudo.content = views.tela_notas(page, banco, lambda: mostrar(3))
         elif indice == 4:
@@ -121,7 +116,8 @@ def main(page: ft.Page):
 
     page.navigation_bar = ft.NavigationBar(
         destinations=[
-            ft.NavigationBarDestination(icon=icone, label=rotulo)
+            ft.NavigationBarDestination(
+                icon=icone, selected_icon=icone, label=rotulo)
             for icone, rotulo in ABAS
         ],
         on_change=lambda e: mostrar(e.control.selected_index),
