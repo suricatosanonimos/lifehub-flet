@@ -50,6 +50,18 @@ class TestBanco(unittest.TestCase):
         self.banco.excluir_flashcard(cartao["id"])
         self.assertEqual(self.banco.listar_flashcards(), [])
 
+    def test_tema(self):
+        # Padrão: seguir o sistema.
+        self.assertEqual(self.banco.obter_tema(), "sistema")
+        # Salva e lê de volta (vale ao reabrir o app).
+        self.assertEqual(self.banco.salvar_tema("escuro"), "escuro")
+        self.assertEqual(self.banco.obter_tema(), "escuro")
+        self.banco.salvar_tema("claro")
+        self.assertEqual(self.banco.obter_tema(), "claro")
+        # Valor inválido cai no padrão, sem quebrar.
+        self.assertEqual(self.banco.salvar_tema("roxo"), "sistema")
+        self.assertEqual(self.banco.obter_tema(), "sistema")
+
     def test_eventos(self):
         hoje = date.today()
         self.banco.criar_evento("Prova", hoje + timedelta(days=1), "08:00")

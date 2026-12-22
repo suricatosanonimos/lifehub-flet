@@ -21,9 +21,18 @@ ABAS = [
 ]
 
 
+MODOS_TEMA = {
+    "sistema": ft.ThemeMode.SYSTEM,
+    "claro": ft.ThemeMode.LIGHT,
+    "escuro": ft.ThemeMode.DARK,
+}
+
+
 def main(page: ft.Page):
+    banco = Banco()
     page.title = "LifeHub"
-    page.theme_mode = ft.ThemeMode.LIGHT
+    # Tema escolhido nas Configurações (claro/escuro/sistema), salvo no SQLite.
+    page.theme_mode = MODOS_TEMA[banco.obter_tema()]
     # Otimizado para Android: celular e tablet (ex.: MatePad SE ~10,4").
     # No tablet o conteúdo usa até 900px de largura, centralizado;
     # no celular ocupa a tela toda. Alvos de toque grandes via tema.
@@ -32,8 +41,11 @@ def main(page: ft.Page):
         visual_density=ft.VisualDensity.COMFORTABLE,
         color_scheme_seed=ft.Colors.TEAL,
     )
+    page.dark_theme = ft.Theme(
+        visual_density=ft.VisualDensity.COMFORTABLE,
+        color_scheme_seed=ft.Colors.TEAL,
+    )
 
-    banco = Banco()
     conteudo = ft.Container(expand=True, alignment=ft.Alignment.TOP_CENTER)
 
     def ajustar_largura():

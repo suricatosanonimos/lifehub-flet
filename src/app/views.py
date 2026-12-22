@@ -618,6 +618,29 @@ def tela_ia(page, banco, atualizar) -> ft.Column:
     )
     status = ft.Text("", size=13, color=ft.Colors.GREY_700)
 
+    from app.tema import OPCOES as OPCOES_TEMA
+
+    def trocar_tema(e):
+        tema = banco.salvar_tema(e.control.value)
+        page.theme_mode = {
+            "sistema": ft.ThemeMode.SYSTEM,
+            "claro": ft.ThemeMode.LIGHT,
+            "escuro": ft.ThemeMode.DARK,
+        }[tema]
+        status.value = "Tema aplicado e salvo neste aparelho. ✅"
+        page.update()
+
+    seletor_tema = ft.Dropdown(
+        label="Tema do aplicativo",
+        value=banco.obter_tema(),
+        options=[
+            ft.DropdownOption(key=chave, text=rotulo)
+            for chave, rotulo in OPCOES_TEMA
+        ],
+        on_change=trocar_tema,
+        expand=True,
+    )
+
     def salvar_config(e):
         banco.salvar_config("ia_provedor", provedor.value)
         banco.salvar_config("ia_chave", chave.value.strip())
@@ -672,6 +695,7 @@ def tela_ia(page, banco, atualizar) -> ft.Column:
         controls=[
             titulo("Assistente de IA"),
             ft.Text("Configurações", size=18, weight=ft.FontWeight.BOLD),
+            ft.Row(controls=[seletor_tema]),
             ft.Row(controls=[provedor]),
             ft.Row(controls=[chave]),
             ft.FilledButton("Salvar configuração", icon=ft.Icons.SAVE,

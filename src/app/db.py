@@ -216,3 +216,16 @@ class Banco:
             (chave, valor),
         )
         self.conexao.commit()
+
+    # ---------- Tema (claro / escuro / sistema) ----------
+    def obter_tema(self) -> str:
+        from app.tema import CHAVE, PADRAO, normalizar
+
+        return normalizar(self.obter_config(CHAVE, PADRAO))
+
+    def salvar_tema(self, tema: str) -> str:
+        from app.tema import CHAVE, normalizar
+
+        tema = normalizar(tema)
+        self.salvar_config(CHAVE, tema)
+        return tema
