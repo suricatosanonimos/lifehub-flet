@@ -1,4 +1,4 @@
-# AGENTS.md — LifeHub (Flet)
+# AGENTS.md — Meu Dia (Flet)
 
 Aplicativo pessoal mobile/tablet em Flet (Python), pt-BR, SQLite local,
 Android + tablet Huawei MatePad SE, vertical e horizontal. Redondo para

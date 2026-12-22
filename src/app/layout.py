@@ -1,4 +1,4 @@
-"""Layout responsivo + navegação do LifeHub.
+"""Layout responsivo + navegação do Meu Dia.
 
 Regras puras (testáveis, sem tela): rail lateral no tablet deitado /
 tela larga, barra inferior com 5 destinos no vertical, largura máxima
@@ -168,7 +168,7 @@ class EstadoApp:
         default_factory=lambda: {"indice": 0, "virado": False})
     # Calendário: mês/dia selecionados (date ou None)
     calendario: dict = field(default_factory=dict)
-    # Pomodoro: fase/deadline/tarefa (conta por relógio, não decremento)
+    # Pomodoro: fase/prazo/tarefa (conta por relógio, não decremento)
     pomodoro: dict = field(default_factory=dict)
     # Filtros por matéria por tela (chave da tela -> materia_id ou None)
     filtros_materia: dict = field(default_factory=dict)
@@ -176,9 +176,36 @@ class EstadoApp:
     hoje: dict = field(default_factory=dict)
     tarefas: dict = field(default_factory=dict)
     financas: dict = field(default_factory=dict)
+    habitos: dict = field(default_factory=dict)
     humor: dict = field(default_factory=dict)
     busca: dict = field(default_factory=dict)
     # Fase 3: estudos (notas/matérias/IA) — sessão fora da árvore
     notas: dict = field(default_factory=dict)
     materias: dict = field(default_factory=dict)
     ia: dict = field(default_factory=dict)
+
+
+def tratar_voltar(estado: EstadoApp) -> bool:
+    """Consome um "voltar" (botão do Android ou seta da tela).
+
+    Ordem: passo do onboarding, sub-vista interna da tela atual
+    (detalhe de baralho/matéria) e só então a pilha de rotas.
+    Devolve True se consumiu; False = pode sair do app.
+    """
+    if estado.onboarding_passo > 0:
+        estado.onboarding_passo -= 1
+        return True
+    if estado.onboarding_passo == 0:
+        return True  # onboarding aberto: voltar não sai do app
+    rota = estado.pilha.atual.chave
+    if rota == "flashcards" and \
+            estado.flashcards.get("vista") == "baralho":
+        estado.flashcards["vista"] = "baralhos"
+        return True
+    if rota == "materias" and estado.materias.get("detalhe_id"):
+        estado.materias["detalhe_id"] = None
+        return True
+    if estado.pilha.pode_voltar:
+        estado.pilha.voltar()
+        return True
+    return False

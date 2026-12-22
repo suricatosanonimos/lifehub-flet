@@ -1,4 +1,4 @@
-"""Atalho para rodar o LifeHub a partir da raiz do projeto.
+"""Atalho para rodar o Meu Dia a partir da raiz do projeto.
 
 O código do app fica em src/ (estrutura que o `flet build` espera).
 Rodar:  python main.py   (abre no navegador, porta 8550)

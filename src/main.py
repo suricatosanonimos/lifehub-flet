@@ -1,4 +1,4 @@
-"""LifeHub em Flet (Python) — reforma completa (fases 1–3).
+"""Meu Dia em Flet (Python) — reforma completa (fases 1–3).
 
 Navegação: barra inferior com 5 destinos (Hoje · Tarefas · Estudar ·
 Vida · Mais) no vertical; rail lateral no horizontal/tablet largo.
@@ -12,12 +12,12 @@ Build Android:                  flet build apk
 """
 
 import threading
-import time
 
 import flet as ft
 
 from app import agenda, busca, componentes as comp
 from app import hoje as mod_hoje
+from app import materias as mod_materias
 from app import layout, tarefas as mod_tarefas, telas, tema, vida, views
 from app.audio import ServicoAudio
 from app.db import Banco
@@ -48,8 +48,9 @@ def main(page: ft.Page):
     estado = layout.EstadoApp()
     servico = ServicoNotificacoes(page, banco, comp.notificar)
     audio = ServicoAudio(page, banco)  # sino/ruído do foco (flet-audio)
+    encerrado = threading.Event()  # encerra threads/conexão da sessão
 
-    page.title = "LifeHub"
+    page.title = "Meu Dia"
     page.theme_mode = MODOS_TEMA[banco.obter_tema()]
     page.theme = tema.construir_tema(escuro=False)
     page.dark_theme = tema.construir_tema(escuro=True)
@@ -88,8 +89,10 @@ def main(page: ft.Page):
         navegar = lambda rota: abrir(rota)  # noqa: E731
         atualizar = lambda: mostrar()  # noqa: E731
         if chave == "hoje":
-            return mod_hoje.tela_hoje(page, banco, navegar, atualizar,
-                                      servico, estado)
+            return mod_hoje.tela_hoje(
+                page, banco, navegar, atualizar, servico, estado,
+                ainda_hoje=lambda: estado.pilha.atual.chave == "hoje"
+                and not encerrado.is_set())
         if chave == "tarefas":
             return mod_tarefas.tela_tarefas(
                 page, banco, atualizar, servico, estado.tarefas, navegar)
@@ -113,8 +116,9 @@ def main(page: ft.Page):
             return views.tela_notas(page, banco, atualizar,
                                     estado.notas, navegar)
         if chave == "materias":
-            return telas.tela_materias(page, banco, atualizar, navegar,
-                                       estado.materias, estado)
+            return mod_materias.tela_materias(
+                page, banco, atualizar, navegar, estado.materias, estado,
+                servico=servico)
         if chave == "objetivos":
             return vida.tela_objetivos(page, banco, atualizar, navegar)
         if chave == "calendario":
@@ -143,7 +147,8 @@ def main(page: ft.Page):
         if chave == "config_sobre":
             return telas.tela_config_sobre(page, banco)
         if chave == "habitos":
-            return vida.tela_habitos(page, banco, atualizar, servico)
+            return vida.tela_habitos(page, banco, atualizar, servico,
+                                     audio=audio, estado=estado.habitos)
         if chave == "financas":
             return vida.tela_financas(page, banco, atualizar,
                                       estado.financas, navegar)
@@ -153,8 +158,10 @@ def main(page: ft.Page):
             return vida.tela_aniversarios(page, banco, atualizar, servico)
         if chave == "vencimentos":
             return vida.tela_vencimentos(page, banco, atualizar, servico)
-        return mod_hoje.tela_hoje(page, banco, navegar, atualizar,
-                                  servico, estado)
+        return mod_hoje.tela_hoje(
+            page, banco, navegar, atualizar, servico, estado,
+            ainda_hoje=lambda: estado.pilha.atual.chave == "hoje"
+            and not encerrado.is_set())
 
     def mostrar():
         if estado.onboarding_passo >= 0:
@@ -171,6 +178,7 @@ def main(page: ft.Page):
             barra_voltar = ft.Row(
                 controls=[
                     ft.IconButton(ft.Icons.ARROW_BACK, tooltip="Voltar",
+                                  width=48, height=48,
                                   on_click=lambda e: voltar()),
                     ft.Text(rota.titulo or TITULOS.get(rota.chave, ""),
                             size=16, weight=ft.FontWeight.W_600),
@@ -201,9 +209,28 @@ def main(page: ft.Page):
             estado.pilha.abrir(rota, TITULOS.get(rota, ""))
         mostrar()
 
-    def voltar():
-        estado.pilha.voltar()
-        mostrar()
+    def voltar() -> bool:
+        consumiu = layout.tratar_voltar(estado)
+        if consumiu:
+            mostrar()
+        return consumiu
+
+    async def confirmar_voltar(e):
+        # Botão voltar do Android (View.can_pop=False): consome na
+        # pilha interna; na raiz, deixa o sistema sair do app.
+        consumiu = voltar()
+        visao = getattr(e, "control", None)
+        confirmar = getattr(visao, "confirm_pop", None)
+        if confirmar is not None:
+            try:
+                await confirmar(not consumiu)
+            except Exception:
+                pass
+
+    def ao_voltar_sistema(e):
+        voltar()
+
+    page.on_view_pop = ao_voltar_sistema
 
     rail = ft.NavigationRail(
         destinations=[
@@ -259,14 +286,35 @@ def main(page: ft.Page):
             ),
         )
     )
+    for visao in list(getattr(page, "views", []) or []):
+        visao.can_pop = False
+        visao.on_confirm_pop = confirmar_voltar
     mostrar()
+
+    def encerrar_sessao(e=None):
+        # Web: cada sessão tem banco/threads próprios; nada vaza para
+        # a próxima sessão nem redesenha página desconectada.
+        if encerrado.is_set():
+            return
+        encerrado.set()
+        try:
+            audio.parar_ruido()
+        except Exception:
+            pass
+        try:
+            banco.fechar()
+        except Exception:
+            pass
+
+    page.on_disconnect = encerrar_sessao
+    page.on_close = encerrar_sessao
 
     # Reserva dentro do app (web/desktop ou sem notificação nativa):
     # avisa lembretes vencidos enquanto o app está aberto, uma vez só.
     # No Android com a extensão, quem avisa é o sistema (agendado).
     if not servico.nativo:
         def verificar_lembretes():
-            while True:
+            while not encerrado.is_set():
                 try:
                     if banco.notificacoes_ativas():
                         vencidos = banco.lembretes_vencidos()
@@ -279,7 +327,7 @@ def main(page: ft.Page):
                             page.update()
                 except Exception:
                     pass
-                time.sleep(30)
+                encerrado.wait(30)
 
         threading.Thread(target=verificar_lembretes, daemon=True).start()
 

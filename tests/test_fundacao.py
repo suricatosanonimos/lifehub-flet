@@ -18,7 +18,7 @@ import flet as ft  # noqa: E402
 from app import backup, componentes as comp, layout, telas, tema, views  # noqa: E402
 from app.db import Banco, VERSAO_ESQUEMA  # noqa: E402
 from app.layout import EstadoApp, PilhaNavegacao  # noqa: E402
-from app.notificacoes import ServicoNotificacoes  # noqa: E402
+from app.notificacoes import ServicoNotificacoes, id_notificacao  # noqa: E402
 from app.templates import aplicar_templates  # noqa: E402
 
 
@@ -388,9 +388,9 @@ class TestTemaENavegacao(BancoTemporario):
                     self.assertFalse(
                         getattr(filho, "expand", None),
                         "Row(wrap=True) com filho expand = bloco cinza")
-        alturas = [c.height for c in arvore(tela)
-                   if isinstance(c, ft.Container) and c.height]
-        self.assertIn(300, alturas)  # cartão com altura definida
+        alturas = [c.min_height for c in arvore(tela)
+                   if isinstance(c, ft.Container) and c.min_height]
+        self.assertIn(280, alturas)  # cartão com altura mínima definida
 
     def test_templates_onboarding(self):
         aplicados = aplicar_templates(
@@ -472,7 +472,7 @@ class TestNotificacoes(BancoTemporario):
         tarefa = self.banco.criar_tarefa("Prova", f"{amanha}T09:00")
         servico.agendar_lembrete("tarefa", tarefa, "Tarefa: Prova",
                                  f"{amanha}T09:00")
-        self.assertIn(100000 + tarefa, falso.agendadas)
+        self.assertIn(id_notificacao("tarefa", tarefa), falso.agendadas)
         canal = falso.canais[0]
         self.assertTrue(canal.play_sound)  # canal com som
         self.assertTrue(canal.enable_vibration)
@@ -481,10 +481,10 @@ class TestNotificacoes(BancoTemporario):
         falso.agendadas[999999] = {}
         servico.reagendar_tudo()
         self.assertIn(999999, falso.canceladas)
-        self.assertIn(100000 + tarefa, falso.agendadas)
+        self.assertIn(id_notificacao("tarefa", tarefa), falso.agendadas)
 
         servico.cancelar_lembrete("tarefa", tarefa)
-        self.assertNotIn(100000 + tarefa, falso.agendadas)
+        self.assertNotIn(id_notificacao("tarefa", tarefa), falso.agendadas)
 
 
 class TestMain(unittest.TestCase):

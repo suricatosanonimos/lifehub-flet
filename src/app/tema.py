@@ -1,4 +1,4 @@
-"""Tema e identidade visual do LifeHub — VS Code Dark+ (escuro) e claro coerente.
+"""Tema e identidade visual do Meu Dia — VS Code Dark+ (escuro) e claro coerente.
 
 Preferência (claro/escuro/sistema) salva na tabela `config` do SQLite,
 chave "tema". Os tokens abaixo são a ÚNICA fonte de cores do app:
@@ -67,10 +67,10 @@ TOKENS_CLARO = {
     "sobre_selecao": "#1E1E1E",
     "borda": "#CECECE",
     "borda_suave": "#E5E5E5",
-    "sucesso": "#16825D",
+    "sucesso": "#0F6B4A",
     "erro": "#C72E0F",
-    "aviso": "#8A6D00",
-    "laranja": "#A85B2A",
+    "aviso": "#7A5C00",
+    "laranja": "#96501F",
 }
 
 
@@ -92,35 +92,92 @@ CORES_MATERIA = [
 ]
 
 
-def cor_materia(indice: int) -> str:
-    return CORES_MATERIA[indice % len(CORES_MATERIA)]
+# Mesmas identidades no tema claro, escurecidas para texto legível
+# (>= 4.5:1 sobre fundo e superfície claros). A cor gravada no banco
+# continua sendo a da paleta escura; a exibição traduz pelo tema ativo.
+CORES_MATERIA_CLARO = [
+    "#0B5FA5",  # azul
+    "#7B2D8B",  # roxo
+    "#0F6B4A",  # verde-azulado
+    "#96501F",  # laranja
+    "#7A5C00",  # amarelo escuro
+    "#006B7A",  # ciano escuro
+    "#B3261E",  # vermelho
+    "#2E7D32",  # verde
+]
+
+NOMES_CORES = ["Azul", "Roxo", "Verde-azulado", "Laranja", "Amarelo",
+               "Ciano", "Vermelho", "Verde"]
+
+
+def cores_materia(escuro: bool = True) -> list:
+    return CORES_MATERIA if escuro else CORES_MATERIA_CLARO
+
+
+def cor_materia(indice: int, escuro: bool = True) -> str:
+    cores = cores_materia(escuro)
+    return cores[indice % len(cores)]
+
+
+def eh_escuro(page) -> bool:
+    """Tema ativo da página (claro/escuro/sistema + brilho do sistema)."""
+    modo = getattr(page, "theme_mode", None)
+    valor = str(getattr(modo, "value", modo) or "").lower()
+    if valor == "dark":
+        return True
+    if valor == "light":
+        return False
+    brilho = getattr(page, "platform_brightness", None)
+    return str(getattr(brilho, "value", brilho) or "").lower() == "dark"
+
+
+def cor_texto(cor, page=None, escuro: bool | None = None) -> str:
+    """Cor de exibição legível no tema ativo.
+
+    Traduz cores da paleta de matérias (gravadas no banco) para a
+    variante clara quando o tema é claro; cores semânticas do tema
+    (ex.: "primary") e cores personalizadas passam como estão.
+    """
+    if escuro is None:
+        escuro = eh_escuro(page) if page is not None else True
+    if not escuro and cor in CORES_MATERIA:
+        return CORES_MATERIA_CLARO[CORES_MATERIA.index(cor)]
+    return cor
 
 
 RAIO = 12
 RAIO_PEQUENO = 8
 
-# Constantes legadas (telas antigas importavam daqui). Mantidas apontando
-# para os tokens novos para não quebrar import nenhum.
-PRIMARIA = TOKENS_ESCURO["acento"]
-PRIMARIA_ESCURA = TOKENS_ESCURO["selecao"]
-ACENTO = TOKENS_ESCURO["laranja"]
-ACENTO_SUAVE = TOKENS_ESCURO["selecao"]
-VERDE_OK = TOKENS_ESCURO["sucesso"]
-VERMELHO = TOKENS_ESCURO["erro"]
+# Constantes semânticas (telas importam daqui): nomes de cor do tema
+# Material, resolvidos pelo ColorScheme ativo — nunca hex do tema
+# escuro vazando para o claro. O laranja mora no slot tertiary_fixed
+# (preenchido em construir_tema) por não haver slot "laranja".
+PRIMARIA = "primary"
+PRIMARIA_ESCURA = "primarycontainer"
+ACENTO = "tertiaryfixed"
+ACENTO_SUAVE = "primarycontainer"
+VERDE_OK = "tertiary"
+VERMELHO = "error"
 
 
 def construir_tema(escuro: bool):
-    """Tema Material 3 do LifeHub a partir dos tokens Dark+/claro."""
+    """Tema Material 3 do Meu Dia a partir dos tokens Dark+/claro."""
     import flet as ft
 
     t = tokens(escuro)
     esquema = ft.ColorScheme(
         primary=t["acento"], on_primary=t["sobre_acento"],
         primary_container=t["selecao"], on_primary_container=t["sobre_selecao"],
-        secondary=t["acento_texto"], on_secondary="#FFFFFF",
+        secondary=t["acento_texto"],
+        on_secondary="#1E1E1E" if escuro else "#FFFFFF",
         secondary_container=t["selecao"],
         on_secondary_container=t["sobre_selecao"],
-        tertiary=t["sucesso"], on_tertiary="#1E1E1E",
+        tertiary=t["sucesso"],
+        on_tertiary="#1E1E1E" if escuro else "#FFFFFF",
+        tertiary_fixed=t["laranja"],
+        on_tertiary_fixed="#1E1E1E" if escuro else "#FFFFFF",
+        primary_fixed=t["acento_texto"],
+        on_primary_fixed="#1E1E1E" if escuro else "#FFFFFF",
         tertiary_container=t["superficie_elevada"],
         on_tertiary_container=t["texto"],
         surface=t["fundo"], on_surface=t["texto"],
@@ -133,7 +190,8 @@ def construir_tema(escuro: bool):
         surface_bright=t["superficie_elevada"],
         surface_dim=t["fundo"],
         outline=t["borda"], outline_variant=t["borda_suave"],
-        error=t["erro"], on_error="#FFFFFF",
+        error=t["erro"],
+        on_error="#1E1E1E" if escuro else "#FFFFFF",
         error_container=t["superficie_elevada"],
         on_error_container=t["erro"],
         inverse_surface=t["texto"], on_inverse_surface=t["fundo"],

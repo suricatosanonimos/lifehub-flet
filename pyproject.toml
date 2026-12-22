@@ -1,7 +1,7 @@
 [project]
-name = "lifehub"
-version = "0.5.0"
-description = "LifeHub em Flet (Python): tarefas, estudos, foco, objetivos e finanças, com SQLite local."
+name = "meu-dia"
+version = "0.6.0"
+description = "Meu Dia: aplicativo de tarefas, hábitos, flashcards, Pomodoro, agenda, humor e finanças pessoais em Flet (Python), offline, com SQLite local."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -12,7 +12,7 @@ dependencies = [
 
 [tool.flet]
 org = "br.com.suricatosanonimos"
-product = "LifeHub"
+product = "Meu Dia"
 company = "Suricatos Anônimos"
 copyright = "Copyright (C) 2026 by Suricatos Anônimos"
 

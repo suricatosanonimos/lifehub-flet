@@ -405,9 +405,9 @@ class TestTelasFase3(BancoTemporario):
         tela = flashcards.tela_flashcards(page, self.banco,
                                           lambda: None, estado)
         # Cartão grande com altura definida (nada de bloco cinza).
-        alturas = [c.height for c in arvore(tela)
-                   if isinstance(c, ft.Container) and c.height]
-        self.assertIn(300, alturas)
+        alturas = [c.min_height for c in arvore(tela)
+                   if isinstance(c, ft.Container) and c.min_height]
+        self.assertIn(280, alturas)
         # Vira tocando no botão e confere os 4 botões + intervalos.
         botoes = [c for c in arvore(tela)
                   if isinstance(c, ft.FilledButton)]

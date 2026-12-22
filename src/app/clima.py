@@ -59,9 +59,14 @@ def descrever(codigo) -> tuple[str, str]:
 
 def _get_json(url: str, timeout: float = 6.0) -> dict:
     requisicao = urllib.request.Request(
-        url, headers={"User-Agent": "LifeHub/0.3 (app pessoal)"})
+        url, headers={"User-Agent": "MeuDia/0.6 (app pessoal)"})
     with urllib.request.urlopen(requisicao, timeout=timeout) as resposta:
-        return json.loads(resposta.read().decode("utf-8"))
+        # Teto de leitura: resposta inesperada gigante não trava o app.
+        bruto = resposta.read(1024 * 1024)
+    dados = json.loads(bruto.decode("utf-8"))
+    if not isinstance(dados, dict):
+        raise ValueError("Resposta do clima em formato inesperado.")
+    return dados
 
 
 def buscar_cidade(nome: str) -> dict | None:
@@ -78,12 +83,19 @@ def buscar_cidade(nome: str) -> dict | None:
     if not resultados:
         return None
     lugar = resultados[0]
+    if not isinstance(lugar, dict):
+        return None
+    try:
+        latitude = float(lugar["latitude"])
+        longitude = float(lugar["longitude"])
+    except (KeyError, TypeError, ValueError):
+        return None
     return {
-        "nome": lugar.get("name", nome),
+        "nome": lugar.get("name") or nome,
         "uf": lugar.get("admin1", ""),
         "pais": lugar.get("country", ""),
-        "latitude": lugar["latitude"],
-        "longitude": lugar["longitude"],
+        "latitude": latitude,
+        "longitude": longitude,
     }
 
 

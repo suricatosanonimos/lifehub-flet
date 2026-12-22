@@ -1,4 +1,4 @@
-"""Banco de dados local do LifeHub (SQLite, biblioteca padrão).
+"""Banco de dados local do Meu Dia (SQLite, biblioteca padrão).
 
 Arquivo em FLET_APP_STORAGE_DATA (pasta privada do app no Android) ou
 na pasta atual em dev. Esquema versionado com PRAGMA user_version:
@@ -14,12 +14,20 @@ sessões de foco e config. A API é por entidade, testável sem interface,
 e os métodos antigos mantêm a mesma assinatura.
 """
 
+import calendar as _calendar
+import math
 import os
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
-VERSAO_ESQUEMA = 3
+VERSAO_ESQUEMA = 4
+
+# Quantas ocorrências futuras de cada lembrete recorrente são
+# agendadas de uma vez (notificação nativa não se reagenda sozinha;
+# a reconciliação na abertura do app repõe a janela).
+OCORRENCIAS_LEMBRETE = 12
 
 # Tabelas exportáveis no backup, em ordem de dependência (FKs depois).
 TABELAS = [
@@ -65,6 +73,65 @@ def _hoje() -> str:
     return date.today().isoformat()
 
 
+def _escapar_like(termo: str) -> str:
+    """Escapa %, _ e \\ para o termo ser literal num LIKE ... ESCAPE '\\'.
+
+    Sem isso, buscar "%" casa tudo e "_" casa qualquer caractere.
+    """
+    return (termo.replace("\\", "\\\\").replace("%", "\\%")
+            .replace("_", "\\_"))
+
+
+def _padrao_like(termo: str) -> str:
+    return f"%{_escapar_like(termo)}%"
+
+
+def _float_finito(valor, campo: str = "valor") -> float:
+    """float rejeitando nan/inf/bool (quebram somas e o SQLite)."""
+    if isinstance(valor, bool):
+        raise ValueError(f"Informe um {campo} válido.")
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        raise ValueError(f"Informe um {campo} válido.") from None
+    if not math.isfinite(numero):
+        raise ValueError(f"Informe um {campo} válido.")
+    return numero
+
+
+def _data_iso(valor, campo: str = "data", permitir_vazio: bool = False) -> str:
+    """Normaliza date/datetime/'AAAA-MM-DD' validando a data de verdade.
+
+    Rejeita 31/02 e afins com ValueError em vez de gravar texto que
+    nenhuma tela consegue interpretar depois.
+    """
+    if valor is None or valor == "":
+        if permitir_vazio:
+            return ""
+        raise ValueError(f"Informe uma {campo} válida.")
+    if isinstance(valor, datetime):
+        return valor.date().isoformat()
+    if isinstance(valor, date):
+        return valor.isoformat()
+    texto = str(valor).strip()[:10]
+    try:
+        return date.fromisoformat(texto).isoformat()
+    except ValueError:
+        raise ValueError(f"Informe uma {campo} válida.") from None
+
+
+def _somar_meses(dia: date, meses: int) -> date | None:
+    """Mesmo dia do mês N meses depois; None se o mês não tem esse dia
+    (ex.: 31/01 + 1 mês não vira 28/02 — a ocorrência é pulada, como
+    já fazia _ocorre_no_dia)."""
+    total = (dia.year * 12 + dia.month - 1) + meses
+    ano, mes = divmod(total, 12)
+    mes += 1
+    if dia.day > _calendar.monthrange(ano, mes)[1]:
+        return None
+    return date(ano, mes, dia.day)
+
+
 class Banco:
     PRAZOS = ("curto", "medio", "longo")
     PRIORIDADES = ("nenhuma", "baixa", "media", "alta")
@@ -79,6 +146,7 @@ class Banco:
         self.conexao.row_factory = sqlite3.Row
         # Uma conexão compartilhada (UI + threads): lock em toda operação.
         self._lock = threading.RLock()
+        self._profundidade_transacao = 0
         with self._lock:
             self.conexao.execute("PRAGMA foreign_keys = ON")
             try:
@@ -104,6 +172,8 @@ class Banco:
                 self._migracao_v2()
             if versao < 3:
                 self._migracao_v3()
+            if versao < 4:
+                self._migracao_v4()
             self.conexao.execute(f"PRAGMA user_version = {VERSAO_ESQUEMA}")
             self.conexao.commit()
         except Exception:
@@ -449,11 +519,90 @@ class Banco:
             """
         )
 
+    def _migracao_v4(self):
+        """Índices para as consultas agregadas/filtradas (sem tocar dados).
+
+        Cobre FKs e filtros quentes que antes varriam a tabela inteira:
+        saldos por conta, juntado por objetivo, hábitos, lembretes,
+        contagens e busca por matéria.
+        """
+        self._script(
+            """
+            CREATE INDEX IF NOT EXISTS idx_transacoes_conta
+                ON financas_transacoes(conta_id);
+            CREATE INDEX IF NOT EXISTS idx_transacoes_conta_destino
+                ON financas_transacoes(conta_destino_id);
+            CREATE INDEX IF NOT EXISTS idx_transacoes_objetivo
+                ON financas_transacoes(objetivo_id);
+            CREATE INDEX IF NOT EXISTS idx_habito_registros_data
+                ON habito_registros(data);
+            CREATE INDEX IF NOT EXISTS idx_tarefas_lembrete
+                ON tarefas(lembrete);
+            CREATE INDEX IF NOT EXISTS idx_tarefas_materia
+                ON tarefas(materia_id);
+            CREATE INDEX IF NOT EXISTS idx_eventos_recorrencia
+                ON eventos(recorrencia, dia);
+            CREATE INDEX IF NOT EXISTS idx_notas_materia
+                ON notas(materia_id);
+            CREATE INDEX IF NOT EXISTS idx_marcos_objetivo
+                ON objetivo_marcos(objetivo_id);
+            CREATE INDEX IF NOT EXISTS idx_revisoes_cartao
+                ON flashcard_revisoes(cartao_id, revisado_em);
+            CREATE INDEX IF NOT EXISTS idx_sessoes_tarefa
+                ON sessoes_foco(tarefa_id);
+            CREATE INDEX IF NOT EXISTS idx_sessoes_materia
+                ON sessoes_foco(materia_id);
+            CREATE INDEX IF NOT EXISTS idx_vencimentos_arquivado
+                ON vencimentos(arquivado, vence_em);
+            CREATE INDEX IF NOT EXISTS idx_aniversarios_mes_dia
+                ON aniversarios(mes, dia);
+            CREATE INDEX IF NOT EXISTS idx_flashcards_materia
+                ON flashcards(materia_id);
+            CREATE INDEX IF NOT EXISTS idx_flashcards_estado
+                ON flashcards(estado, proxima_revisao);
+            """
+        )
+
     # ------------------------------------------------------------ helpers
+    @contextmanager
+    def _transacao(self):
+        """Transação (aninhável via SAVEPOINT) sob o lock do banco.
+
+        Toda operação com mais de uma escrita passa por aqui: ou grava
+        tudo, ou nada — importação que falha no meio não deixa metade
+        dos registros para trás. Dentro dela, _executar não commita.
+        """
+        with self._lock:
+            nivel = self._profundidade_transacao
+            if nivel == 0 and not self.conexao.in_transaction:
+                self.conexao.execute("BEGIN")
+                savepoint = None
+            else:
+                savepoint = f"lifehub_sp_{nivel}"
+                self.conexao.execute(f"SAVEPOINT {savepoint}")
+            self._profundidade_transacao = nivel + 1
+            try:
+                yield
+            except BaseException:
+                self._profundidade_transacao = nivel
+                if savepoint is None:
+                    self.conexao.rollback()
+                else:
+                    self.conexao.execute(
+                        f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    self.conexao.execute(f"RELEASE SAVEPOINT {savepoint}")
+                raise
+            self._profundidade_transacao = nivel
+            if savepoint is None:
+                self.conexao.commit()
+            else:
+                self.conexao.execute(f"RELEASE SAVEPOINT {savepoint}")
+
     def _executar(self, sql: str, params=()):
         with self._lock:
             cur = self.conexao.execute(sql, params)
-            self.conexao.commit()
+            if self._profundidade_transacao == 0:
+                self.conexao.commit()
             return cur
 
     def _consultar(self, sql: str, params=()):
@@ -658,8 +807,9 @@ class Banco:
             sql += " AND materia_id = ?"
             params.append(materia_id)
         if tag:
-            sql += " AND (',' || replace(tags, ' ', '') || ',') LIKE ?"
-            params.append(f"%,{tag.strip()},%")
+            sql += (" AND (',' || replace(tags, ' ', '') || ',')"
+                    " LIKE ? ESCAPE '\\'")
+            params.append(f"%,{_escapar_like(tag.strip())},%")
         return self._consultar(
             sql + " ORDER BY fixada DESC, atualizada_em DESC", params)
 
@@ -741,14 +891,13 @@ class Banco:
         return cur.lastrowid
 
     def excluir_baralho(self, baralho_id: int, excluir_cartoes: bool = False):
-        with self._lock:
+        with self._transacao():
             if excluir_cartoes:
-                self.conexao.execute(
+                self._executar(
                     "DELETE FROM flashcards WHERE baralho_id = ?",
                     (baralho_id,))
-            self.conexao.execute("DELETE FROM baralhos WHERE id = ?",
-                                 (baralho_id,))
-            self.conexao.commit()
+            self._executar("DELETE FROM baralhos WHERE id = ?",
+                           (baralho_id,))
 
     def listar_flashcards(self, baralho_id=None, materia_id=None):
         sql = "SELECT * FROM flashcards WHERE 1=1"
@@ -902,20 +1051,19 @@ class Banco:
         estado = calculo["estado"]
         proxima = calculo["proxima_revisao"]
         coluna = "acertos" if qualidade >= 1 else "erros"
-        with self._lock:
-            self.conexao.execute(
+        with self._transacao():
+            self._executar(
                 f"UPDATE flashcards SET {coluna} = {coluna} + 1,"
                 " estado = ?, intervalo_dias = ?, facilidade = ?,"
                 " repeticoes = ?, proxima_revisao = ?, ultima_revisao = ?"
                 " WHERE id = ?",
                 (estado, intervalo, facilidade, repeticoes, proxima,
                  _agora(), cartao_id))
-            self.conexao.execute(
+            self._executar(
                 "INSERT INTO flashcard_revisoes (cartao_id, qualidade,"
                 " revisado_em, intervalo_antes, intervalo_depois)"
                 " VALUES (?, ?, ?, ?, ?)",
                 (cartao_id, qualidade, _agora(), intervalo_antes, intervalo))
-            self.conexao.commit()
         return {"intervalo_dias": intervalo, "facilidade": facilidade,
                 "proxima_revisao": proxima, "estado": estado}
 
@@ -946,19 +1094,81 @@ class Banco:
             return (dia.day, dia.month) == (inicio.day, inicio.month)
         return dia == inicio
 
+    @staticmethod
+    def _iter_datas_evento(evento, a_partir: date):
+        """Datas de ocorrência >= a_partir, saltando de período em
+        período (sem varrer dia a dia por até 371 dias por evento)."""
+        try:
+            inicio = date.fromisoformat(str(evento["dia"])[:10])
+        except (ValueError, TypeError):
+            return
+        chaves = evento.keys()
+        ate_texto = evento["recorrencia_ate"] \
+            if "recorrencia_ate" in chaves else ""
+        try:
+            ate = date.fromisoformat(str(ate_texto)[:10]) if ate_texto \
+                else None
+        except ValueError:
+            ate = None
+        recorrencia = evento["recorrencia"] \
+            if "recorrencia" in chaves else "nenhuma"
+
+        def dentro(dia):
+            return dia is not None and dia >= a_partir \
+                and (ate is None or dia <= ate)
+
+        if recorrencia == "diaria":
+            dia = max(inicio, a_partir)
+            while ate is None or dia <= ate:
+                yield dia
+                dia += timedelta(days=1)
+        elif recorrencia == "semanal":
+            if a_partir > inicio:
+                semanas = -(-(a_partir - inicio).days // 7)
+                dia = inicio + timedelta(weeks=semanas)
+            else:
+                dia = inicio
+            while ate is None or dia <= ate:
+                yield dia
+                dia += timedelta(weeks=1)
+        elif recorrencia in ("mensal", "anual"):
+            passo = 1 if recorrencia == "mensal" else 12
+            meses = max(0, (a_partir.year - inicio.year) * 12
+                        + a_partir.month - inicio.month - passo)
+            # Alinha ao passo (anual sempre no mesmo mês do início).
+            meses -= meses % passo
+            while True:
+                dia = _somar_meses(inicio, meses)
+                if dia is not None and ate is not None and dia > ate:
+                    return
+                if meses > 12 * 200:  # trava de segurança
+                    return
+                if dentro(dia):
+                    yield dia
+                meses += passo
+        elif dentro(inicio):
+            yield inicio
+
+    def _eventos_candidatos(self, inicio: date, fim: date | None = None):
+        """Eventos que podem ocorrer na janela (filtro no SQL, com
+        índice, em vez de carregar a tabela inteira)."""
+        sql = ("SELECT * FROM eventos WHERE dia <= ?"
+               " AND (recorrencia_ate = '' OR recorrencia_ate >= ?)"
+               " AND (recorrencia != 'nenhuma' OR dia >= ?)"
+               " ORDER BY hora, id")
+        teto = (fim or date.max).isoformat()
+        return self._consultar(
+            sql, (teto, inicio.isoformat(), inicio.isoformat()))
+
     def listar_eventos_do_dia(self, dia: date):
-        eventos = self._consultar("SELECT * FROM eventos ORDER BY hora, id")
-        return [e for e in eventos if self._ocorre_no_dia(e, dia)]
+        return [e for e in self._eventos_candidatos(dia, dia)
+                if self._ocorre_no_dia(e, dia)]
 
     def dias_com_evento(self, ano: int, mes: int) -> set[int]:
-        import calendar as _cal
-        eventos = self._consultar("SELECT * FROM eventos")
-        dias = set()
-        for dia_num in range(1, _cal.monthrange(ano, mes)[1] + 1):
-            dia = date(ano, mes, dia_num)
-            if any(self._ocorre_no_dia(e, dia) for e in eventos):
-                dias.add(dia_num)
-        return dias
+        primeiro = date(ano, mes, 1)
+        ultimo = date(ano, mes, _calendar.monthrange(ano, mes)[1])
+        return {item["data"].day
+                for item in self.ocorrencias_entre(primeiro, ultimo)}
 
     def criar_evento(self, titulo: str, dia: date, hora: str = "", *,
                      descricao: str = "", fim_dia: str = "",
@@ -976,37 +1186,32 @@ class Banco:
             " fim_hora, local, cor, materia_id, recorrencia,"
             " recorrencia_ate, lembrete_minutos_antes)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (titulo, dia.isoformat(), (hora or "").strip(), descricao,
-             fim_dia, fim_hora, local, cor, materia_id, recorrencia,
-             recorrencia_ate, lembrete_minutos_antes))
+            (titulo, _data_iso(dia, "data do compromisso"),
+             (hora or "").strip(), descricao,
+             _data_iso(fim_dia, "data final", permitir_vazio=True),
+             fim_hora, local, cor, materia_id, recorrencia,
+             _data_iso(recorrencia_ate, "data final da recorrência",
+                       permitir_vazio=True),
+             lembrete_minutos_antes))
         return cur.lastrowid
 
     def excluir_evento(self, evento_id: int):
         self._executar("DELETE FROM eventos WHERE id = ?", (evento_id,))
 
     def proximos_eventos(self, limite: int = 5, a_partir: date | None = None):
-        """Próximas ocorrências (expande recorrência simples, até 370 dias)."""
+        """Próximas ocorrências (expande recorrência, sem janela fixa:
+        compromisso único distante também entra)."""
         inicio = a_partir or date.today()
-        eventos = self._consultar("SELECT * FROM eventos ORDER BY hora, id")
+        limite = max(0, int(limite))
         ocorrencias = []
-        for deslocamento in range(371):
-            dia = inicio + timedelta(days=deslocamento)
-            for evento in eventos:
-                if self._ocorre_no_dia(evento, dia):
-                    ocorrencias.append((dia.isoformat(), evento))
-            if len(ocorrencias) >= limite and deslocamento > 0:
-                break
-        # Compromissos únicos além da janela de expansão também entram.
-        limite_janela = inicio + timedelta(days=370)
-        for evento in eventos:
-            if evento["recorrencia"] == "nenhuma":
-                try:
-                    dia_evento = date.fromisoformat(evento["dia"])
-                except ValueError:
-                    continue
-                if dia_evento > limite_janela:
-                    ocorrencias.append((evento["dia"], evento))
-        ocorrencias.sort(key=lambda item: (item[0], item[1]["hora"] or ""))
+        for evento in self._eventos_candidatos(inicio):
+            for quantidade, dia in enumerate(
+                    self._iter_datas_evento(evento, inicio), start=1):
+                ocorrencias.append((dia, evento))
+                if quantidade >= limite:
+                    break
+        ocorrencias.sort(
+            key=lambda item: (item[0], item[1]["hora"] or "", item[1]["id"]))
         return [evento for _, evento in ocorrencias[:limite]]
 
     # -------------------------------------------------------------- objetivos
@@ -1033,8 +1238,12 @@ class Banco:
             "INSERT INTO objetivos (titulo, prazo, criado_em, descricao,"
             " valor_atual, valor_alvo, unidade, data_alvo, materia_id)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (titulo, prazo, _agora(), descricao, float(valor_atual or 0),
-             valor_alvo, unidade, data_alvo, materia_id))
+            (titulo, prazo, _agora(), descricao,
+             _float_finito(valor_atual or 0),
+             None if valor_alvo is None else _float_finito(valor_alvo),
+             unidade,
+             _data_iso(data_alvo, "data alvo", permitir_vazio=True),
+             materia_id))
         return cur.lastrowid
 
     def atualizar_objetivo(self, objetivo_id: int, **campos):
@@ -1049,6 +1258,11 @@ class Banco:
                 valor = "curto"
             if coluna == "arquivado":
                 valor = 1 if valor else 0
+            if coluna in ("valor_atual", "valor_alvo") \
+                    and valor is not None:
+                valor = _float_finito(valor)
+            if coluna == "data_alvo":
+                valor = _data_iso(valor, "data alvo", permitir_vazio=True)
             sets.append(f"{coluna} = ?")
             params.append(valor)
         if sets:
@@ -1118,7 +1332,7 @@ class Banco:
             "INSERT INTO habitos (nome, descricao, cor, icone, meta_valor,"
             " meta_unidade, frequencia, dias_semana, lembrete_hora, criado_em)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (nome, descricao, cor, icone, float(meta_valor), meta_unidade,
+            (nome, descricao, cor, icone, _float_finito(meta_valor), meta_unidade,
              frequencia, dias_semana, lembrete_hora, _agora()))
         return cur.lastrowid
 
@@ -1128,8 +1342,8 @@ class Banco:
             "INSERT INTO habito_registros (habito_id, data, valor, nota)"
             " VALUES (?, ?, ?, ?) ON CONFLICT(habito_id, data)"
             " DO UPDATE SET valor = excluded.valor, nota = excluded.nota",
-            (habito_id, (dia or date.today()).isoformat(), float(valor),
-             nota))
+            (habito_id, (dia or date.today()).isoformat(),
+             _float_finito(valor), nota))
 
     def registros_habito(self, habito_id: int, dias: int = 30):
         desde = (date.today() - timedelta(days=dias - 1)).isoformat()
@@ -1137,13 +1351,8 @@ class Banco:
             "SELECT * FROM habito_registros WHERE habito_id = ? AND data >= ?"
             " ORDER BY data", (habito_id, desde))
 
-    def sequencia_habito(self, habito_id: int,
-                         hoje: date | None = None) -> int:
-        """Dias seguidos com registro (hoje ainda pode estar pendente)."""
-        hoje = hoje or date.today()
-        datas = {linha["data"] for linha in self._consultar(
-            "SELECT data FROM habito_registros WHERE habito_id = ?"
-            " AND valor > 0", (habito_id,))}
+    @staticmethod
+    def _sequencia_de_datas(datas: set, hoje: date) -> int:
         sequencia, dia = 0, hoje
         if dia.isoformat() not in datas:
             dia -= timedelta(days=1)
@@ -1152,13 +1361,38 @@ class Banco:
             dia -= timedelta(days=1)
         return sequencia
 
+    def sequencia_habito(self, habito_id: int,
+                         hoje: date | None = None) -> int:
+        """Dias seguidos com registro (hoje ainda pode estar pendente).
+
+        Lê as datas em ordem decrescente e para no primeiro buraco,
+        em vez de carregar o histórico inteiro do hábito."""
+        hoje = hoje or date.today()
+        with self._lock:
+            cursor = self.conexao.execute(
+                "SELECT data FROM habito_registros WHERE habito_id = ?"
+                " AND valor > 0 AND data <= ? ORDER BY data DESC",
+                (habito_id, hoje.isoformat()))
+            esperado = hoje
+            sequencia = 0
+            for linha in cursor:
+                dia = date.fromisoformat(linha[0])
+                if sequencia == 0 and dia == hoje - timedelta(days=1):
+                    esperado = dia  # hoje pendente não quebra a sequência
+                if dia != esperado:
+                    break
+                sequencia += 1
+                esperado -= timedelta(days=1)
+            cursor.close()
+            return sequencia
+
     def excluir_habito(self, habito_id: int):
         self._executar("DELETE FROM habitos WHERE id = ?", (habito_id,))
 
     # ---------------------------------------------------------------- finanças
     @staticmethod
     def _centavos(valor_reais: float) -> int:
-        return int(round(float(valor_reais) * 100))
+        return int(round(_float_finito(valor_reais) * 100))
 
     def listar_contas(self):
         return self._consultar(
@@ -1176,30 +1410,41 @@ class Banco:
             (nome, tipo, self._centavos(saldo_inicial), cor, _agora()))
         return cur.lastrowid
 
+    # Efeito de cada lançamento no saldo da conta dona (centavos).
+    _EFEITO_CONTA = (
+        "CASE WHEN tipo = 'receita' AND conta_id = {id} THEN valor_centavos"
+        " WHEN tipo = 'despesa' AND conta_id = {id} THEN -valor_centavos"
+        " WHEN tipo = 'transferencia' AND conta_id = {id}"
+        "      THEN -valor_centavos ELSE 0 END"
+        " + CASE WHEN tipo = 'transferencia'"
+        "      AND conta_destino_id = {id} THEN valor_centavos ELSE 0 END")
+
     def saldo_conta_centavos(self, conta_id: int) -> int:
-        conta = self._consultar_um(
-            "SELECT saldo_inicial_centavos FROM financas_contas WHERE id = ?",
-            (conta_id,))
-        if conta is None:
-            return 0
-        saldo = conta["saldo_inicial_centavos"]
-        for transacao in self._consultar(
-                "SELECT * FROM financas_transacoes"
-                " WHERE conta_id = ? OR conta_destino_id = ?",
-                (conta_id, conta_id)):
-            valor = transacao["valor_centavos"]
-            if transacao["tipo"] == "receita" \
-                    and transacao["conta_id"] == conta_id:
-                saldo += valor
-            elif transacao["tipo"] == "despesa" \
-                    and transacao["conta_id"] == conta_id:
-                saldo -= valor
-            elif transacao["tipo"] == "transferencia":
-                if transacao["conta_id"] == conta_id:
-                    saldo -= valor
-                if transacao["conta_destino_id"] == conta_id:
-                    saldo += valor
-        return saldo
+        """Saldo inicial + efeito dos lançamentos, numa consulta só
+        (antes carregava todas as transações da conta para somar)."""
+        efeito = self._EFEITO_CONTA.format(id="?")
+        linha = self._consultar_um(
+            "SELECT c.saldo_inicial_centavos + COALESCE(("
+            f" SELECT SUM({efeito}) FROM financas_transacoes"
+            "  WHERE conta_id = ? OR conta_destino_id = ?), 0)"
+            " FROM financas_contas c WHERE c.id = ?",
+            (conta_id,) * 7)
+        return int(linha[0]) if linha else 0
+
+    def _recalcular_objetivo_financeiro(self, objetivo_id):
+        """Objetivo em R$ ligado a lançamentos: valor_atual acompanha
+        o juntado. Chamado ao criar/editar/excluir/desvincular
+        lançamento — antes só a tela recalculava, e excluir deixava
+        o objetivo com valor fantasma."""
+        if not objetivo_id:
+            return
+        objetivo = self.obter_objetivo(objetivo_id)
+        if objetivo is None or objetivo["unidade"] != "R$":
+            return
+        juntado = self.juntado_para_objetivo_centavos(objetivo_id)
+        self._executar(
+            "UPDATE objetivos SET valor_atual = ? WHERE id = ?",
+            (juntado / 100, objetivo_id))
 
     def criar_transacao(self, tipo: str, valor: float, *,
                         descricao: str = "", categoria: str = "Outros",
@@ -1210,14 +1455,18 @@ class Banco:
         centavos = self._centavos(valor)
         if centavos <= 0:
             raise ValueError("Informe um valor maior que zero.")
-        cur = self._executar(
-            "INSERT INTO financas_transacoes (tipo, valor_centavos,"
-            " descricao, categoria, data, conta_id, conta_destino_id,"
-            " objetivo_id, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (tipo, centavos, descricao.strip(), categoria.strip() or "Outros",
-             (data_transacao or date.today()).isoformat(), conta_id,
-             conta_destino_id, objetivo_id, _agora()))
-        return cur.lastrowid
+        with self._transacao():
+            cur = self._executar(
+                "INSERT INTO financas_transacoes (tipo, valor_centavos,"
+                " descricao, categoria, data, conta_id, conta_destino_id,"
+                " objetivo_id, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (tipo, centavos, descricao.strip(),
+                 categoria.strip() or "Outros",
+                 _data_iso(data_transacao or date.today(),
+                           "data do lançamento"),
+                 conta_id, conta_destino_id, objetivo_id, _agora()))
+            self._recalcular_objetivo_financeiro(objetivo_id)
+            return cur.lastrowid
 
     def listar_transacoes(self, mes: str | None = None, limite: int = 200):
         sql = "SELECT * FROM financas_transacoes WHERE 1=1"
@@ -1256,8 +1505,12 @@ class Banco:
             " ORDER BY categoria COLLATE NOCASE", (periodo,))
 
     def excluir_transacao(self, transacao_id: int):
-        self._executar("DELETE FROM financas_transacoes WHERE id = ?",
-                       (transacao_id,))
+        with self._transacao():
+            atual = self.obter_transacao(transacao_id)
+            self._executar("DELETE FROM financas_transacoes WHERE id = ?",
+                           (transacao_id,))
+            if atual is not None:
+                self._recalcular_objetivo_financeiro(atual["objetivo_id"])
 
     # ------------------------------------------------- humor/aniversários/etc
     def registrar_humor(self, nota: int, texto: str = "",
@@ -1290,7 +1543,11 @@ class Banco:
         nome = (nome or "").strip()
         if not nome:
             raise ValueError("Informe o nome da pessoa.")
-        date(2024, int(mes), int(dia))  # valida dia/mês (ano bissexto)
+        try:
+            date(2024, int(mes), int(dia))  # valida dia/mês (bissexto)
+        except (TypeError, ValueError):
+            raise ValueError(
+                "Informe um dia e mês de aniversário válidos.") from None
         cur = self._executar(
             "INSERT INTO aniversarios (nome, dia, mes, ano, relacao,"
             " lembrete_dias_antes, notas, criado_em)"
@@ -1339,7 +1596,8 @@ class Banco:
             "INSERT INTO vencimentos (tipo, titulo, descricao, vence_em,"
             " lembrete_dias_antes, recorrencia, criado_em)"
             " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (tipo, titulo, descricao, vence_em.isoformat(),
+            (tipo, titulo, descricao,
+             _data_iso(vence_em, "data de vencimento"),
              int(lembrete_dias_antes), recorrencia, _agora()))
         return cur.lastrowid
 
@@ -1360,15 +1618,17 @@ class Banco:
                               tipo: str = "foco",
                               concluida: bool = True) -> int:
         tipo = tipo if tipo in ("foco", "pausa") else "foco"
-        cur = self._executar(
-            "INSERT INTO sessoes_foco (tarefa_id, materia_id, inicio, fim,"
-            " duracao_segundos, tipo, concluida, criada_em)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (tarefa_id, materia_id, inicio or _agora(), fim or _agora(),
-             int(duracao_segundos), tipo, 1 if concluida else 0, _agora()))
-        if tarefa_id and tipo == "foco":
-            self.registrar_foco(tarefa_id, int(duracao_segundos))
-        return cur.lastrowid
+        with self._transacao():
+            cur = self._executar(
+                "INSERT INTO sessoes_foco (tarefa_id, materia_id, inicio,"
+                " fim, duracao_segundos, tipo, concluida, criada_em)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (tarefa_id, materia_id, inicio or _agora(), fim or _agora(),
+                 int(duracao_segundos), tipo, 1 if concluida else 0,
+                 _agora()))
+            if tarefa_id and tipo == "foco":
+                self.registrar_foco(tarefa_id, int(duracao_segundos))
+            return cur.lastrowid
 
     def minutos_foco_no_dia(self, dia: date | None = None) -> int:
         linha = self._consultar_um(
@@ -1417,85 +1677,173 @@ class Banco:
 
         self.salvar_config(CHAVE_ATIVAS, "1" if ativas else "0")
 
+    @staticmethod
+    def _avancar_data(dia: date, recorrencia: str) -> date:
+        """Próximo ciclo de um vencimento recorrente (mensal/anual
+        grudam no fim do mês, como renovar_vencimento)."""
+        if recorrencia == "diaria":
+            return dia + timedelta(days=1)
+        if recorrencia == "semanal":
+            return dia + timedelta(weeks=1)
+        if recorrencia == "mensal":
+            ano = dia.year + (dia.month // 12)
+            mes = dia.month % 12 + 1
+            return date(ano, mes,
+                        min(dia.day, _calendar.monthrange(ano, mes)[1]))
+        if recorrencia == "anual":
+            try:
+                return dia.replace(year=dia.year + 1)
+            except ValueError:  # 29/02
+                return dia.replace(year=dia.year + 1, day=28)
+        return dia
+
     def lembretes_futuros(self, agora: datetime | None = None) -> list[dict]:
-        """Lembretes ainda por vir (para agendar notificação nativa)."""
+        """Lembretes ainda por vir (para agendar notificação nativa).
+
+        Recorrentes geram as próximas OCORRENCIAS_LEMBRETE ocorrências
+        (antes só a próxima: sem abrir o app, o segundo aviso nunca
+        existia). Cada item traz "ocorrencia" (0, 1, 2, ...) para a
+        notificação de cada ocorrência ter id próprio e estável.
+        Registro inválido é pulado, nunca derruba os demais.
+        """
         agora = agora or datetime.now()
         futuros = []
+
+        def adicionar(tipo, registro_id, titulo, quando, ocorrencia=0):
+            futuros.append({
+                "tipo": tipo, "id": registro_id, "titulo": titulo,
+                "quando": quando.isoformat(timespec="minutes"),
+                "ocorrencia": ocorrencia})
+
         for tarefa in self._consultar(
-                "SELECT * FROM tarefas WHERE feita = 0 AND arquivada = 0"
+                "SELECT id, titulo, lembrete FROM tarefas"
+                " WHERE feita = 0 AND arquivada = 0"
                 " AND lembrete != '' AND lembrete > ? ORDER BY lembrete",
                 (agora.isoformat(timespec="minutes"),)):
             futuros.append({"tipo": "tarefa", "id": tarefa["id"],
                             "titulo": f"Tarefa: {tarefa['titulo']}",
-                            "quando": tarefa["lembrete"]})
-        for evento in self._consultar("SELECT * FROM eventos ORDER BY dia, hora"):
-            for deslocamento in range(0, 371):
-                dia = agora.date() + timedelta(days=deslocamento)
-                if not self._ocorre_no_dia(evento, dia):
-                    continue
-                hora = evento["hora"] or "09:00"
+                            "quando": tarefa["lembrete"], "ocorrencia": 0})
+
+        # Eventos: candidatos filtrados no SQL; ocorrências saltando
+        # de período em período. Começa um dia antes para o lembrete
+        # "minutos antes" de hoje cedo ainda poder ser futuro... na
+        # prática, minutos_antes grande pode puxar de dias à frente,
+        # então a varredura de ocorrências não tem teto de janela.
+        for evento in self._eventos_candidatos(
+                agora.date() - timedelta(days=1)):
+            hora = evento["hora"] or "09:00"
+            try:
+                minutos_antes = int(evento["lembrete_minutos_antes"] or 0)
+            except (TypeError, ValueError):
+                minutos_antes = 0
+            geradas = 0
+            for tentativas, dia in enumerate(self._iter_datas_evento(
+                    evento, agora.date() - timedelta(days=1))):
+                if tentativas > 5000:  # minutos_antes absurdo: desiste
+                    break
                 try:
-                    quando = datetime.fromisoformat(f"{dia.isoformat()}T{hora}")
+                    quando = datetime.fromisoformat(
+                        f"{dia.isoformat()}T{hora}")
                 except ValueError:
+                    break  # hora inválida: pula o evento inteiro
+                quando -= timedelta(minutes=minutos_antes)
+                if quando <= agora:
+                    if evento["recorrencia"] == "nenhuma":
+                        break
+                    continue
+                adicionar("evento", evento["id"],
+                          f"Compromisso: {evento['titulo']}",
+                          quando, geradas)
+                geradas += 1
+                if geradas >= OCORRENCIAS_LEMBRETE:
                     break
-                minutos_antes = evento["lembrete_minutos_antes"]
-                if minutos_antes:
-                    quando -= timedelta(minutes=int(minutos_antes))
-                if quando > agora:
-                    futuros.append({
-                        "tipo": "evento", "id": evento["id"],
-                        "titulo": f"Compromisso: {evento['titulo']}",
-                        "quando": quando.isoformat(timespec="minutes")})
-                    break
-                if evento["recorrencia"] == "nenhuma":
-                    break
+
         for vencimento in self.listar_vencimentos():
             try:
                 vence = date.fromisoformat(vencimento["vence_em"])
-            except ValueError:
+                dias_antes = int(vencimento["lembrete_dias_antes"] or 0)
+            except (TypeError, ValueError):
                 continue
-            quando = datetime.combine(
-                vence - timedelta(
-                    days=int(vencimento["lembrete_dias_antes"] or 0)),
-                datetime.min.time().replace(hour=9))
-            if quando > agora:
-                futuros.append({
-                    "tipo": "vencimento", "id": vencimento["id"],
-                    "titulo": f"Vencimento: {vencimento['titulo']}",
-                    "quando": quando.isoformat(timespec="minutes")})
-        for item in self.proximos_aniversarios(limite=50, hoje=agora.date()):
-            aniversario = item["aniversario"]
-            quando = datetime.combine(
-                item["data"] - timedelta(
-                    days=int(aniversario["lembrete_dias_antes"] or 0)),
-                datetime.min.time().replace(hour=9))
-            if quando > agora:
-                futuros.append({
-                    "tipo": "aniversario", "id": aniversario["id"],
-                    "titulo": f"Aniversário: {aniversario['nome']}",
-                    "quando": quando.isoformat(timespec="minutes")})
+            recorrencia = vencimento["recorrencia"]
+            # Salto direto para perto de hoje (diário/semanal vencido
+            # há anos não precisa avançar ciclo a ciclo).
+            if recorrencia in ("diaria", "semanal") \
+                    and vence < agora.date():
+                passo = 1 if recorrencia == "diaria" else 7
+                ciclos = -(-(agora.date() - vence).days // passo)
+                vence += timedelta(days=ciclos * passo)
+            geradas = 0
+            # Ciclos passados de recorrente ainda não renovado: avança
+            # até o primeiro aviso futuro (com trava de segurança).
+            for _ in range(OCORRENCIAS_LEMBRETE + 400):
+                quando = datetime.combine(
+                    vence - timedelta(days=dias_antes),
+                    datetime.min.time().replace(hour=9))
+                if quando > agora:
+                    adicionar("vencimento", vencimento["id"],
+                              f"Vencimento: {vencimento['titulo']}",
+                              quando, geradas)
+                    geradas += 1
+                    if geradas >= OCORRENCIAS_LEMBRETE:
+                        break
+                if recorrencia not in self.RECORRENCIAS[1:]:
+                    break
+                vence = self._avancar_data(vence, recorrencia)
+
+        for aniversario in self.listar_aniversarios():
+            try:
+                dias_antes = int(aniversario["lembrete_dias_antes"] or 0)
+            except (TypeError, ValueError):
+                dias_antes = 0
+            geradas = 0
+            ano = agora.year - 1
+            while geradas < OCORRENCIAS_LEMBRETE and ano < agora.year + 20:
+                ano += 1
+                try:
+                    data = date(ano, aniversario["mes"], aniversario["dia"])
+                except ValueError:  # 29/02 em ano não bissexto → 28/02
+                    try:
+                        data = date(ano, aniversario["mes"], 28)
+                    except ValueError:
+                        break
+                quando = datetime.combine(
+                    data - timedelta(days=dias_antes),
+                    datetime.min.time().replace(hour=9))
+                if quando > agora:
+                    adicionar("aniversario", aniversario["id"],
+                              f"Aniversário: {aniversario['nome']}",
+                              quando, geradas)
+                    geradas += 1
+
         for habito in self.listar_habitos():
             if not habito["lembrete_hora"]:
                 continue
-            for deslocamento in range(0, 8):
+            permitidos = set()
+            for parte in (habito["dias_semana"] or "").split(","):
+                parte = parte.strip()
+                if parte.isdigit() and int(parte) in range(7):
+                    permitidos.add(int(parte))
+            geradas = 0
+            # No pior caso (1 dia/semana) 12 ocorrências levam ~84 dias.
+            for deslocamento in range(0, OCORRENCIAS_LEMBRETE * 7 + 7):
                 dia = agora.date() + timedelta(days=deslocamento)
-                if habito["dias_semana"]:
-                    permitidos = {int(d) for d in
-                                  habito["dias_semana"].split(",") if d}
-                    if dia.weekday() not in permitidos:
-                        continue
+                if permitidos and dia.weekday() not in permitidos:
+                    continue
                 try:
                     quando = datetime.fromisoformat(
                         f"{dia.isoformat()}T{habito['lembrete_hora']}")
                 except ValueError:
+                    break  # hora inválida: pula o hábito
+                if quando <= agora:
+                    continue
+                adicionar("habito", habito["id"],
+                          f"Hábito: {habito['nome']}", quando, geradas)
+                geradas += 1
+                if geradas >= OCORRENCIAS_LEMBRETE:
                     break
-                if quando > agora:
-                    futuros.append({
-                        "tipo": "habito", "id": habito["id"],
-                        "titulo": f"Hábito: {habito['nome']}",
-                        "quando": quando.isoformat(timespec="minutes")})
-                    break
-        futuros.sort(key=lambda item: item["quando"])
+
+        futuros.sort(key=lambda item: (item["quando"], item["tipo"],
+                                       item["id"], item["ocorrencia"]))
         return futuros
 
     def lembretes_vencidos(self, agora: datetime | None = None) -> list[dict]:
@@ -1642,8 +1990,10 @@ class Banco:
                 continue
             if coluna == "recorrencia" and valor not in self.RECORRENCIAS:
                 valor = "nenhuma"
-            if coluna == "dia" and hasattr(valor, "isoformat"):
-                valor = valor.isoformat()
+            if coluna == "dia":
+                valor = _data_iso(valor, "data do compromisso")
+            if coluna in ("fim_dia", "recorrencia_ate"):
+                valor = _data_iso(valor, "data", permitir_vazio=True)
             sets.append(f"{coluna} = ?")
             params.append(valor)
         self._executar(
@@ -1652,16 +2002,15 @@ class Banco:
 
     def ocorrencias_entre(self, inicio: date, fim: date) -> list[dict]:
         """[{data, evento}] expandindo recorrência, ordenado por dia/hora."""
-        eventos = self._consultar("SELECT * FROM eventos ORDER BY hora, id")
         ocorrencias = []
-        dia = inicio
-        while dia <= fim:
-            for evento in eventos:
-                if self._ocorre_no_dia(evento, dia):
-                    ocorrencias.append({"data": dia, "evento": evento})
-            dia += timedelta(days=1)
+        for evento in self._eventos_candidatos(inicio, fim):
+            for dia in self._iter_datas_evento(evento, inicio):
+                if dia > fim:
+                    break
+                ocorrencias.append({"data": dia, "evento": evento})
         ocorrencias.sort(
-            key=lambda o: (o["data"], o["evento"]["hora"] or "99:99"))
+            key=lambda o: (o["data"], o["evento"]["hora"] or "99:99",
+                           o["evento"]["id"]))
         return ocorrencias
 
     def aniversarios_entre(self, inicio: date, fim: date) -> list[dict]:
@@ -1692,6 +2041,8 @@ class Banco:
                 valor = 1 if valor else 0
             if coluna == "frequencia" and valor not in ("diaria", "semanal"):
                 valor = "diaria"
+            if coluna == "meta_valor":
+                valor = _float_finito(valor)
             sets.append(f"{coluna} = ?")
             params.append(valor)
         if sets:
@@ -1711,24 +2062,51 @@ class Banco:
             (habito_id, (dia or date.today()).isoformat()))
 
     def habitos_com_estado(self, dia: date | None = None) -> list[dict]:
-        """Hábitos + valor de hoje + feito na semana + sequência."""
+        """Hábitos + valor de hoje + feito na semana + sequência.
+
+        Três consultas no total (hábitos, agregados da semana/hoje e
+        datas para as sequências), não três por hábito."""
         dia = dia or date.today()
         segunda = dia - timedelta(days=dia.weekday())
+        habitos = self.listar_habitos()
+        if not habitos:
+            return []
+        agregados = {
+            linha["habito_id"]: linha for linha in self._consultar(
+                "SELECT habito_id,"
+                " SUM(CASE WHEN data = ? THEN valor ELSE 0 END)"
+                "   AS valor_hoje,"
+                " SUM(CASE WHEN data BETWEEN ? AND ? AND valor > 0"
+                "      THEN 1 ELSE 0 END) AS dias_semana,"
+                " SUM(CASE WHEN data BETWEEN ? AND ? AND valor > 0"
+                "      THEN valor ELSE 0 END) AS total_semana"
+                " FROM habito_registros WHERE data <= ?"
+                " GROUP BY habito_id",
+                (dia.isoformat(), segunda.isoformat(), dia.isoformat(),
+                 segunda.isoformat(), dia.isoformat(), dia.isoformat()))
+        }
+        datas_por_habito: dict[int, set] = {}
+        for linha in self._consultar(
+                "SELECT habito_id, data FROM habito_registros"
+                " WHERE valor > 0 AND data <= ?",
+                (dia.isoformat(),)):
+            datas_por_habito.setdefault(linha["habito_id"], set()).add(
+                linha["data"])
         resultado = []
-        for habito in self.listar_habitos():
-            registro = self.registro_habito_no_dia(habito["id"], dia)
-            semana = self._consultar_um(
-                "SELECT COUNT(*) AS dias, COALESCE(SUM(valor), 0) AS total"
-                " FROM habito_registros WHERE habito_id = ?"
-                " AND data BETWEEN ? AND ? AND valor > 0",
-                (habito["id"], segunda.isoformat(), dia.isoformat()))
+        for habito in habitos:
+            agregado = agregados.get(habito["id"])
+            valor_hoje = float(agregado["valor_hoje"] or 0) \
+                if agregado else 0.0
             resultado.append({
                 "habito": habito,
-                "valor_hoje": float(registro["valor"]) if registro else 0.0,
-                "feito_hoje": bool(registro and registro["valor"] > 0),
-                "dias_semana": int(semana["dias"] or 0),
-                "total_semana": float(semana["total"] or 0),
-                "sequencia": self.sequencia_habito(habito["id"], dia),
+                "valor_hoje": valor_hoje,
+                "feito_hoje": valor_hoje > 0,
+                "dias_semana": int(agregado["dias_semana"] or 0)
+                if agregado else 0,
+                "total_semana": float(agregado["total_semana"] or 0)
+                if agregado else 0.0,
+                "sequencia": self._sequencia_de_datas(
+                    datas_por_habito.get(habito["id"], set()), dia),
             })
         return resultado
 
@@ -1755,14 +2133,15 @@ class Banco:
                                    tipo: str = "semanal", texto: str = "",
                                    valor_atual=None) -> int:
         tipo = tipo if tipo in ("semanal", "mensal") else "semanal"
-        if valor_atual is not None:
-            self.registrar_progresso_objetivo(objetivo_id, valor_atual)
-        cur = self._executar(
-            "INSERT INTO objetivo_revisoes (objetivo_id, tipo, texto,"
-            " valor_atual, criado_em) VALUES (?, ?, ?, ?, ?)",
-            (objetivo_id, tipo, (texto or "").strip(), valor_atual,
-             _agora()))
-        return cur.lastrowid
+        with self._transacao():
+            if valor_atual is not None:
+                self.registrar_progresso_objetivo(objetivo_id, valor_atual)
+            cur = self._executar(
+                "INSERT INTO objetivo_revisoes (objetivo_id, tipo, texto,"
+                " valor_atual, criado_em) VALUES (?, ?, ?, ?, ?)",
+                (objetivo_id, tipo, (texto or "").strip(), valor_atual,
+                 _agora()))
+            return cur.lastrowid
 
     def listar_revisoes_objetivo(self, objetivo_id: int, limite: int = 20):
         return self._consultar(
@@ -1802,8 +2181,15 @@ class Banco:
                        (conta_id,))
 
     def saldo_total_centavos(self) -> int:
-        return sum(self.saldo_conta_centavos(c["id"])
-                   for c in self.listar_contas())
+        """Soma dos saldos das contas ativas numa consulta só
+        (antes: uma varredura de transações por conta)."""
+        efeito = self._EFEITO_CONTA.format(id="c.id")
+        linha = self._consultar_um(
+            "SELECT COALESCE(SUM(c.saldo_inicial_centavos + COALESCE(("
+            f" SELECT SUM({efeito}) FROM financas_transacoes t"
+            "  WHERE t.conta_id = c.id OR t.conta_destino_id = c.id), 0)), 0)"
+            " FROM financas_contas c WHERE c.arquivada = 0")
+        return int(linha[0] or 0)
 
     def atualizar_transacao(self, transacao_id: int, **campos):
         permitidos = {"tipo", "valor_centavos", "descricao", "categoria",
@@ -1814,14 +2200,26 @@ class Banco:
                 continue
             if coluna == "tipo" and valor not in self.TIPOS_TRANSACAO:
                 continue
-            if coluna == "data" and hasattr(valor, "isoformat"):
-                valor = valor.isoformat()
+            if coluna == "data":
+                valor = _data_iso(valor, "data do lançamento")
+            if coluna == "valor_centavos":
+                valor = int(valor)
+                if valor <= 0:
+                    raise ValueError("Informe um valor maior que zero.")
             sets.append(f"{coluna} = ?")
             params.append(valor)
         if sets:
-            self._executar(
-                f"UPDATE financas_transacoes SET {', '.join(sets)}"
-                " WHERE id = ?", (*params, transacao_id))
+            with self._transacao():
+                atual = self.obter_transacao(transacao_id)
+                self._executar(
+                    f"UPDATE financas_transacoes SET {', '.join(sets)}"
+                    " WHERE id = ?", (*params, transacao_id))
+                # Recalcula o objetivo antigo (desvinculado/valor novo)
+                # e o novo, se a ligação mudou.
+                objetivos = {atual["objetivo_id"] if atual else None,
+                             campos.get("objetivo_id")}
+                for objetivo_id in objetivos:
+                    self._recalcular_objetivo_financeiro(objetivo_id)
 
     def gastos_por_categoria(self, mes: str | None = None) -> list[dict]:
         mes = mes or date.today().strftime("%Y-%m")
@@ -1864,6 +2262,25 @@ class Banco:
     def atualizar_aniversario(self, aniversario_id: int, **campos):
         permitidos = {"nome", "dia", "mes", "ano", "relacao",
                       "lembrete_dias_antes", "notas"}
+        # Valida o dia/mês RESULTANTE (31/02 não entra, nem trocando
+        # só o mês de quem nasceu dia 31).
+        if "dia" in campos or "mes" in campos:
+            atual = self.obter_aniversario(aniversario_id)
+            if atual is None:
+                raise ValueError("Aniversário não encontrado.")
+            try:
+                dia = int(campos.get("dia", atual["dia"]))
+                mes = int(campos.get("mes", atual["mes"]))
+                date(2024, mes, dia)  # ano bissexto: 29/02 é válido
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "Informe um dia e mês de aniversário válidos.") from None
+            campos = {**campos, "dia": dia, "mes": mes}
+        if campos.get("ano") is not None:
+            try:
+                campos = {**campos, "ano": int(campos["ano"])}
+            except (TypeError, ValueError):
+                raise ValueError("Informe um ano válido.") from None
         sets, params = [], []
         for coluna, valor in campos.items():
             if coluna in permitidos:
@@ -1883,8 +2300,10 @@ class Banco:
                 continue
             if coluna == "arquivado":
                 valor = 1 if valor else 0
-            if coluna == "vence_em" and hasattr(valor, "isoformat"):
-                valor = valor.isoformat()
+            if coluna == "vence_em":
+                valor = _data_iso(valor, "data de vencimento")
+            if coluna == "recorrencia" and valor not in self.RECORRENCIAS:
+                valor = "nenhuma"
             sets.append(f"{coluna} = ?")
             params.append(valor)
         self._executar(
@@ -1901,21 +2320,8 @@ class Banco:
         except ValueError:
             atual = date.today()
         recorrencia = vencimento["recorrencia"]
-        if recorrencia == "diaria":
-            novo = atual + timedelta(days=1)
-        elif recorrencia == "semanal":
-            novo = atual + timedelta(days=7)
-        elif recorrencia == "mensal":
-            ano = atual.year + (atual.month // 12)
-            mes = atual.month % 12 + 1
-            import calendar as _cal
-            novo = date(ano, mes,
-                        min(atual.day, _cal.monthrange(ano, mes)[1]))
-        elif recorrencia == "anual":
-            try:
-                novo = atual.replace(year=atual.year + 1)
-            except ValueError:
-                novo = atual.replace(year=atual.year + 1, day=28)
+        if recorrencia in self.RECORRENCIAS[1:]:
+            novo = self._avancar_data(atual, recorrencia)
         else:
             novo = atual + timedelta(days=30)
         self.atualizar_vencimento(vencimento_id, vence_em=novo,
@@ -1971,46 +2377,56 @@ class Banco:
         termo = (termo or "").strip()
         if not termo:
             return []
-        padrao = f"%{termo}%"
+        # Termo escapado: "%" e "_" digitados são literais, não curingas.
+        padrao = _padrao_like(termo)
+        esc = " ESCAPE '\\'"
+        # Uma consulta só (UNION ALL) em vez de uma por tipo; a ordem
+        # das fontes é preservada pela coluna "ordem".
         fontes = [
             ("tarefa",
              "SELECT id, titulo, descricao AS subtitulo FROM tarefas"
-             " WHERE arquivada = 0 AND (titulo LIKE ? OR descricao LIKE ?)"),
+             f" WHERE arquivada = 0 AND (titulo LIKE ?{esc}"
+             f" OR descricao LIKE ?{esc})"),
             ("nota",
              "SELECT id, titulo, conteudo AS subtitulo FROM notas"
-             " WHERE arquivada = 0 AND (titulo LIKE ? OR conteudo LIKE ?"
-             " OR tags LIKE ?)"),
+             f" WHERE arquivada = 0 AND (titulo LIKE ?{esc}"
+             f" OR conteudo LIKE ?{esc} OR tags LIKE ?{esc})"),
             ("flashcard",
              "SELECT id, pergunta AS titulo, resposta AS subtitulo"
-             " FROM flashcards WHERE pergunta LIKE ? OR resposta LIKE ?"),
+             f" FROM flashcards WHERE pergunta LIKE ?{esc}"
+             f" OR resposta LIKE ?{esc}"),
             ("evento",
              "SELECT id, titulo, (dia || ' ' || hora) AS subtitulo"
-             " FROM eventos WHERE titulo LIKE ? OR descricao LIKE ?"
-             " OR local LIKE ?"),
+             f" FROM eventos WHERE titulo LIKE ?{esc}"
+             f" OR descricao LIKE ?{esc} OR local LIKE ?{esc}"),
             ("objetivo",
              "SELECT id, titulo, descricao AS subtitulo FROM objetivos"
-             " WHERE arquivado = 0 AND (titulo LIKE ? OR descricao LIKE ?)"),
+             f" WHERE arquivado = 0 AND (titulo LIKE ?{esc}"
+             f" OR descricao LIKE ?{esc})"),
             ("habito",
              "SELECT id, nome AS titulo, descricao AS subtitulo"
-             " FROM habitos WHERE arquivado = 0 AND nome LIKE ?"),
+             f" FROM habitos WHERE arquivado = 0 AND nome LIKE ?{esc}"),
             ("aniversario",
              "SELECT id, nome AS titulo, relacao AS subtitulo"
-             " FROM aniversarios WHERE nome LIKE ?"),
+             f" FROM aniversarios WHERE nome LIKE ?{esc}"),
             ("vencimento",
              "SELECT id, titulo, vence_em AS subtitulo FROM vencimentos"
-             " WHERE arquivado = 0 AND titulo LIKE ?"),
+             f" WHERE arquivado = 0 AND titulo LIKE ?{esc}"),
         ]
-        resultados = []
-        for tipo, sql in fontes:
-            params = (padrao,) * sql.count("?")
-            for linha in self._consultar(sql + " LIMIT ?",
-                                         (*params, limite)):
-                subtitulo = (linha["subtitulo"] or "").replace("\n", " ")
-                resultados.append({"tipo": tipo, "id": linha["id"],
-                                   "titulo": linha["titulo"],
-                                   "subtitulo": subtitulo[:90]})
-        return resultados[:limite]
-
+        partes, params = [], []
+        for ordem, (tipo, sql) in enumerate(fontes):
+            partes.append(
+                f"SELECT {ordem} AS ordem, '{tipo}' AS tipo, id, titulo,"
+                f" subtitulo FROM ({sql})")
+            params += [padrao] * sql.count("?")
+        linhas = self._consultar(
+            " UNION ALL ".join(partes) + " ORDER BY ordem, id LIMIT ?",
+            (*params, int(limite)))
+        return [{
+            "tipo": linha["tipo"], "id": linha["id"],
+            "titulo": linha["titulo"],
+            "subtitulo": (linha["subtitulo"] or "").replace("\n", " ")[:90],
+        } for linha in linhas]
     # ------------------------------------------------------- fase 3: estudos
     def obter_baralho(self, baralho_id: int):
         return self._obter("baralhos", baralho_id)
@@ -2068,13 +2484,15 @@ class Banco:
             sql += " AND materia_id = ?"
             params.append(materia_id)
         if tag:
-            sql += " AND (',' || replace(tags, ' ', '') || ',') LIKE ?"
-            params.append(f"%,{tag.strip()},%")
+            sql += (" AND (',' || replace(tags, ' ', '') || ',')"
+                    " LIKE ? ESCAPE '\\'")
+            params.append(f"%,{_escapar_like(tag.strip())},%")
         termo = (termo or "").strip()
         if termo:
-            sql += (" AND (titulo LIKE ? OR conteudo LIKE ?"
-                    " OR tags LIKE ?)")
-            params += [f"%{termo}%"] * 3
+            sql += (" AND (titulo LIKE ? ESCAPE '\\'"
+                    " OR conteudo LIKE ? ESCAPE '\\'"
+                    " OR tags LIKE ? ESCAPE '\\')")
+            params += [_padrao_like(termo)] * 3
         return self._consultar(
             sql + " ORDER BY fixada DESC, atualizada_em DESC", params)
 
@@ -2117,32 +2535,38 @@ class Banco:
             fila = [c for c in fila if c["materia_id"] == materia_id]
         return fila
 
+    def _tamanho_fila(self, dia: date, vencidos: int, novos: int) -> int:
+        """len(fila_do_dia) sem carregar os cartões."""
+        restantes = max(0, self.limite_novos_dia()
+                        - self.novos_introduzidos_hoje(dia))
+        return vencidos + min(restantes, novos)
+
     def resumo_fila(self, dia: date | None = None) -> dict:
         dia = dia or date.today()
         amanha = dia + timedelta(days=1)
-        contar = lambda sql, p=(): int(  # noqa: E731
-            self._consultar_um(sql, p)[0] or 0)
+        linha = self._consultar_um(
+            "SELECT"
+            " SUM(estado != 'novo' AND proxima_revisao != ''"
+            "     AND substr(proxima_revisao,1,10) <= ?) AS vencidos,"
+            " SUM(estado = 'novo') AS novos,"
+            " SUM(estado = 'aprendendo') AS aprendendo,"
+            " SUM(estado != 'novo'"
+            "     AND substr(proxima_revisao,1,10) = ?) AS amanha,"
+            " COUNT(*) AS total,"
+            " (SELECT COUNT(*) FROM flashcard_revisoes"
+            "   WHERE substr(revisado_em,1,10) = ?) AS revisados_hoje"
+            " FROM flashcards",
+            (dia.isoformat(), amanha.isoformat(), dia.isoformat()))
+        vencidos = int(linha["vencidos"] or 0)
+        novos = int(linha["novos"] or 0)
         return {
-            "vencidos": contar(
-                "SELECT COUNT(*) FROM flashcards WHERE estado != 'novo'"
-                " AND proxima_revisao != ''"
-                " AND substr(proxima_revisao,1,10) <= ?",
-                (dia.isoformat(),)),
-            "novos": contar(
-                "SELECT COUNT(*) FROM flashcards WHERE estado = 'novo'"),
-            "aprendendo": contar(
-                "SELECT COUNT(*) FROM flashcards"
-                " WHERE estado = 'aprendendo'"),
-            "revisados_hoje": contar(
-                "SELECT COUNT(*) FROM flashcard_revisoes"
-                " WHERE substr(revisado_em,1,10) = ?",
-                (dia.isoformat(),)),
-            "amanha": contar(
-                "SELECT COUNT(*) FROM flashcards WHERE estado != 'novo'"
-                " AND substr(proxima_revisao,1,10) = ?",
-                (amanha.isoformat(),)),
-            "total": contar("SELECT COUNT(*) FROM flashcards"),
-            "fila": len(self.fila_do_dia(dia=dia)),
+            "vencidos": vencidos,
+            "novos": novos,
+            "aprendendo": int(linha["aprendendo"] or 0),
+            "revisados_hoje": int(linha["revisados_hoje"] or 0),
+            "amanha": int(linha["amanha"] or 0),
+            "total": int(linha["total"] or 0),
+            "fila": self._tamanho_fila(dia, vencidos, novos),
         }
 
     @staticmethod
@@ -2172,22 +2596,32 @@ class Banco:
 
     def importar_flashcards(self, texto: str, baralho_id=None,
                             materia_id=None) -> dict:
-        """Importa colando texto; duplicata exata no baralho é pulada."""
+        """Importa colando texto; duplicata exata no baralho é pulada.
+
+        Tudo numa transação: falhar no meio não deixa importação
+        pela metade."""
         pares, ignoradas = self.interpretar_importacao(texto)
         existentes = {
             (c["pergunta"].strip().lower(), c["resposta"].strip().lower())
-            for c in self.listar_flashcards(baralho_id=baralho_id)
+            for c in self._consultar(
+                "SELECT pergunta, resposta FROM flashcards"
+                " WHERE baralho_id = ?", (baralho_id,))
         } if baralho_id is not None else set()
+        if materia_id is None and baralho_id is not None:
+            baralho = self._consultar_um(
+                "SELECT materia_id FROM baralhos WHERE id = ?", (baralho_id,))
+            materia_id = baralho["materia_id"] if baralho else None
         criados = duplicados = 0
-        for frente, verso in pares:
-            chave = (frente.lower(), verso.lower())
-            if chave in existentes:
-                duplicados += 1
-                continue
-            self.criar_flashcard(frente, verso, baralho_id=baralho_id,
-                                 materia_id=materia_id)
-            existentes.add(chave)
-            criados += 1
+        with self._transacao():
+            for frente, verso in pares:
+                chave = (frente.lower(), verso.lower())
+                if chave in existentes:
+                    duplicados += 1
+                    continue
+                self.criar_flashcard(frente, verso, baralho_id=baralho_id,
+                                     materia_id=materia_id)
+                existentes.add(chave)
+                criados += 1
         return {"criados": criados, "ignorados": ignoradas,
                 "duplicados": duplicados}
 
@@ -2265,6 +2699,10 @@ class Banco:
         return config
 
     def salvar_config_foco(self, **valores):
+        with self._transacao():
+            self._salvar_config_foco(valores)
+
+    def _salvar_config_foco(self, valores):
         for chave, valor in valores.items():
             if chave in self._CONFIG_FOCO:
                 _, minimo, maximo = self._CONFIG_FOCO[chave]
@@ -2369,33 +2807,39 @@ class Banco:
         }
 
     def contagens(self) -> dict:
-        """Números para hubs/badges sem carregar listas inteiras."""
-        def contar(sql, params=()):
-            return self._consultar_um(sql, params)[0]
-        hoje = _hoje()
-        return {
-            "tarefas_pendentes": self.tarefas_pendentes(),
-            "cartoes_vencidos": contar(
-                "SELECT COUNT(*) FROM flashcards WHERE estado != 'novo'"
-                " AND proxima_revisao != ''"
-                " AND substr(proxima_revisao,1,10) <= ?", (hoje,)),
-            "cartoes_novos": contar(
-                "SELECT COUNT(*) FROM flashcards WHERE estado = 'novo'"),
-            "notas": contar("SELECT COUNT(*) FROM notas WHERE arquivada = 0"),
-            "objetivos_abertos": contar(
-                "SELECT COUNT(*) FROM objetivos WHERE concluido = 0"
-                " AND arquivado = 0"),
-            "habitos": contar(
-                "SELECT COUNT(*) FROM habitos WHERE arquivado = 0"),
-            "materias": contar(
-                "SELECT COUNT(*) FROM materias WHERE arquivada = 0"),
-            "minutos_foco_hoje": self.minutos_foco_no_dia(),
-            "eventos_hoje": len(self.listar_eventos_do_dia(date.today())),
-            "aniversarios": contar("SELECT COUNT(*) FROM aniversarios"),
-            "vencimentos": contar(
-                "SELECT COUNT(*) FROM vencimentos WHERE arquivado = 0"),
-            "sequencia_estudo": self.sequencia_estudo(),
-            "baralhos": contar(
-                "SELECT COUNT(*) FROM baralhos WHERE arquivado = 0"),
-            "fila_hoje": len(self.fila_do_dia()),
-        }
+        """Números para hubs/badges sem carregar listas inteiras.
+
+        Uma consulta agregada para todas as contagens (antes eram
+        ~12 consultas + fila/eventos carregados só para contar)."""
+        hoje = date.today()
+        linha = self._consultar_um(
+            "SELECT"
+            " (SELECT COUNT(*) FROM tarefas WHERE feita = 0"
+            "   AND arquivada = 0 AND pai_id IS NULL) AS tarefas_pendentes,"
+            " (SELECT COUNT(*) FROM flashcards WHERE estado != 'novo'"
+            "   AND proxima_revisao != ''"
+            "   AND substr(proxima_revisao,1,10) <= ?) AS cartoes_vencidos,"
+            " (SELECT COUNT(*) FROM flashcards"
+            "   WHERE estado = 'novo') AS cartoes_novos,"
+            " (SELECT COUNT(*) FROM notas WHERE arquivada = 0) AS notas,"
+            " (SELECT COUNT(*) FROM objetivos WHERE concluido = 0"
+            "   AND arquivado = 0) AS objetivos_abertos,"
+            " (SELECT COUNT(*) FROM habitos"
+            "   WHERE arquivado = 0) AS habitos,"
+            " (SELECT COUNT(*) FROM materias"
+            "   WHERE arquivada = 0) AS materias,"
+            " (SELECT COALESCE(SUM(duracao_segundos), 0) / 60"
+            "   FROM sessoes_foco WHERE tipo = 'foco'"
+            "   AND substr(inicio, 1, 10) = ?) AS minutos_foco_hoje,"
+            " (SELECT COUNT(*) FROM aniversarios) AS aniversarios,"
+            " (SELECT COUNT(*) FROM vencimentos"
+            "   WHERE arquivado = 0) AS vencimentos,"
+            " (SELECT COUNT(*) FROM baralhos"
+            "   WHERE arquivado = 0) AS baralhos",
+            (hoje.isoformat(), hoje.isoformat()))
+        resultado = {chave: int(linha[chave] or 0) for chave in linha.keys()}
+        resultado["eventos_hoje"] = len(self.listar_eventos_do_dia(hoje))
+        resultado["sequencia_estudo"] = self.sequencia_estudo(hoje)
+        resultado["fila_hoje"] = self._tamanho_fila(
+            hoje, resultado["cartoes_vencidos"], resultado["cartoes_novos"])
+        return resultado

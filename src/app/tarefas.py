@@ -4,7 +4,7 @@ concluir com desfazer e arquivar. Data/hora só por seletor visual
 (roda estilo iPhone + chips + calendário) — nunca digitando.
 """
 
-from datetime import date, timedelta
+from datetime import date
 
 import flet as ft
 
@@ -142,7 +142,7 @@ def abrir_editor_tarefa(page, banco, tarefa=None, atualizar=None,
                 ft.Icons.TODAY_OUTLINED,
                 escolher("quando", "Quando vou fazer?")),
             seletores.campo_visual(
-                "Prazo (deadline)",
+                "Prazo final",
                 util.formatar_data(estado["prazo"], com_ano=True)
                 if estado["prazo"] else "Não definido",
                 ft.Icons.FLAG_OUTLINED,
@@ -199,9 +199,9 @@ def abrir_editor_tarefa(page, banco, tarefa=None, atualizar=None,
     acoes = []
     if tarefa:
         acoes.append(ft.TextButton("Excluir", icon=ft.Icons.DELETE_OUTLINE,
-                                   on_click=pedir_excluir))
+                                   height=48, on_click=pedir_excluir))
     acoes += [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ]
@@ -231,14 +231,10 @@ def abrir_editor_lista(page, banco, lista=None, atualizar=None):
             ], spacing=6, tight=True),
             ft.Column(controls=[
                 comp.rotulo_campo("Cor"),
-                ft.Row(controls=[
-                    comp.chip_filtro(
-                        "", estado["cor"] == cor,
-                        lambda e, c=cor: (estado.update(cor=c), desenhar(),
-                                           page.update()),
-                        cor=cor)
-                    for cor in tema.CORES_MATERIA
-                ], wrap=True, spacing=6, run_spacing=6),
+                comp.seletor_cor(
+                    estado["cor"],
+                    lambda c: (estado.update(cor=c), desenhar(),
+                               page.update())),
             ], spacing=6, tight=True),
         ]
 
@@ -259,7 +255,7 @@ def abrir_editor_lista(page, banco, lista=None, atualizar=None):
 
     desenhar()
     comp.dialogo(page, "Editar lista" if lista else "Nova lista", area, [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ])
@@ -271,6 +267,7 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
     estado = estado if estado is not None else {}
     estado.setdefault("filtro", "hoje")
     estado.setdefault("expandidas", set())
+    estado.setdefault("limite_lista", 50)
     hoje = date.today()
     listas = banco.listar_listas()
     materias = banco.mapa_materias()
@@ -292,6 +289,7 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
     def definir_filtro(valor):
         def ao_clicar(e):
             estado["filtro"] = valor
+            estado["limite_lista"] = 50
             atualizar()
         return ao_clicar
 
@@ -321,7 +319,8 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
             detalhes.append(f"Subtarefas {feitas_sub}/{total_sub}")
         materia = materias.get(tarefa["materia_id"])
 
-        def alternar(e, tid=tarefa["id"], titulo=tarefa["titulo"]):
+        def alternar(e, tid=tarefa["id"], titulo=tarefa["titulo"],
+                     lembrete=tarefa["lembrete"]):
             banco.alternar_tarefa(tid, bool(e.control.value))
             if e.control.value:
                 if servico:
@@ -330,10 +329,12 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
 
                 def desfazer(ev):
                     banco.alternar_tarefa(tid, False)
+                    _agendar_lembrete(servico, tid, titulo, lembrete)
                     atualizar()
                 comp.notificar_acao(page, f"“{titulo}” concluída.",
                                     "Desfazer", desfazer)
             else:
+                _agendar_lembrete(servico, tid, titulo, lembrete)
                 atualizar()
 
         def pedir_excluir(e=None, tid=tarefa["id"],
@@ -347,8 +348,14 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
                                ft.Icons.DELETE_OUTLINE)
             comp.confirmar_exclusao(page, f"a tarefa “{titulo}”", excluir)
 
-        def arquivar(e=None, tid=tarefa["id"]):
+        def arquivar(e=None, tid=tarefa["id"], titulo=tarefa["titulo"],
+                     lembrete=tarefa["lembrete"], feita=feita):
             banco.atualizar_tarefa(tid, arquivada=not arquivada)
+            if servico:
+                if arquivada and not feita:
+                    _agendar_lembrete(servico, tid, titulo, lembrete)
+                else:
+                    servico.cancelar_lembrete("tarefa", tid)
             atualizar()
             comp.notificar(
                 page, "Tarefa restaurada." if arquivada
@@ -383,7 +390,8 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
 
         controles = [ft.Row(
             controls=[
-                ft.Checkbox(value=feita, on_change=alternar, scale=1.2),
+                comp.caixa(f"Concluir tarefa {tarefa['titulo']}", feita,
+                           alternar, scale=1.2),
                 ft.Column(controls=[
                     ft.Row(controls=[
                         *([comp.pontinho(materia["cor"], 10)]
@@ -408,7 +416,7 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
                 ft.IconButton(
                     ft.Icons.EXPAND_LESS if expandida
                     else ft.Icons.CHECKLIST,
-                    tooltip="Subtarefas",
+                    tooltip="Subtarefas", width=48, height=48,
                     icon_color=ft.Colors.ON_SURFACE_VARIANT,
                     on_click=alternar_sub),
                 menu,
@@ -427,20 +435,30 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
         campo = comp.campo_texto("Nova subtarefa", expand=True)
         linhas = []
         for sub in subtarefas:
-            def alternar_sub(e, sid=sub["id"]):
+            def alternar_sub(e, sid=sub["id"], titulo=sub["titulo"],
+                             lembrete=sub["lembrete"]):
                 banco.alternar_tarefa(sid, bool(e.control.value))
+                if servico:
+                    if e.control.value:
+                        servico.cancelar_lembrete("tarefa", sid)
+                    else:
+                        _agendar_lembrete(servico, sid, titulo, lembrete)
                 atualizar()
 
             def excluir_sub(e, sid=sub["id"], titulo=sub["titulo"]):
+                def excluir():
+                    banco.excluir_tarefa(sid)
+                    if servico:
+                        servico.cancelar_lembrete("tarefa", sid)
+                    atualizar()
+                    comp.notificar(page, "Subtarefa excluída.",
+                                   ft.Icons.DELETE_OUTLINE)
                 comp.confirmar_exclusao(
-                    page, f"a subtarefa “{titulo}”",
-                    lambda: (banco.excluir_tarefa(sid), atualizar(),
-                             comp.notificar(page, "Subtarefa excluída.",
-                                            ft.Icons.DELETE_OUTLINE)))
+                    page, f"a subtarefa “{titulo}”", excluir)
             linhas.append(ft.Row(controls=[
                 ft.Container(width=28),
-                ft.Checkbox(value=bool(sub["feita"]),
-                            on_change=alternar_sub),
+                comp.caixa(f"Concluir subtarefa {sub['titulo']}",
+                           bool(sub["feita"]), alternar_sub),
                 ft.Text(sub["titulo"], size=14.5, expand=True,
                         style=ft.TextStyle(
                             decoration=(
@@ -449,7 +467,8 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
                             color=(ft.Colors.ON_SURFACE_VARIANT
                                    if sub["feita"] else None))),
                 ft.IconButton(ft.Icons.DELETE_OUTLINE,
-                              tooltip="Excluir subtarefa", icon_size=18,
+                              tooltip="Excluir subtarefa", icon_size=20,
+                              width=48, height=48,
                               icon_color=ft.Colors.ON_SURFACE_VARIANT,
                               on_click=excluir_sub),
             ], spacing=2,
@@ -471,6 +490,7 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
             ft.Row(controls=[
                 ft.Container(width=28), campo,
                 ft.IconButton(ft.Icons.ADD_CIRCLE, tooltip="Adicionar",
+                              width=48, height=48,
                               icon_color=ft.Colors.PRIMARY,
                               on_click=adicionar_sub),
             ], spacing=4,
@@ -507,6 +527,7 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
     if navegar:
         acoes_topo.append(ft.IconButton(
             ft.Icons.SEARCH, tooltip="Buscar em tudo",
+            width=48, height=48,
             on_click=lambda e: navegar("busca")))
     controles = [
         comp.cabecalho(
@@ -549,7 +570,15 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
         if not tarefas:
             return
         controles.append(comp.titulo_secao(f"{titulo} ({len(tarefas)})"))
-        controles.extend(linha(t, arquivadas) for t in tarefas)
+        limite = estado["limite_lista"]
+        controles.extend(linha(t, arquivadas) for t in tarefas[:limite])
+        if len(tarefas) > limite:
+            controles.append(ft.TextButton(
+                f"Mostrar mais ({len(tarefas) - limite} restante(s))",
+                icon=ft.Icons.EXPAND_MORE, height=48,
+                on_click=lambda e: (
+                    estado.update(limite_lista=limite + 50),
+                    atualizar())))
 
     if filtro == "hoje":
         secao("Atrasadas", grupos["atrasadas"])
@@ -581,11 +610,12 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
             ft.Text(lista_atual["nome"], size=18,
                     weight=ft.FontWeight.W_600, expand=True),
             ft.TextButton(
-                "Editar lista", icon=ft.Icons.EDIT_OUTLINED,
+                "Editar lista", icon=ft.Icons.EDIT_OUTLINED, height=48,
                 on_click=lambda e: abrir_editor_lista(
                     page, banco, lista_atual, atualizar)),
             ft.TextButton(
                 "Arquivar lista", icon=ft.Icons.ARCHIVE_OUTLINED,
+                height=48,
                 on_click=lambda e: (
                     banco.atualizar_lista(lista_atual["id"],
                                           arquivada=True),

@@ -1,50 +1,68 @@
-# LifeHub em Flet (Python) — 0.5.0
+<p align="center"><img src="docs/icon.svg" width="128" alt="Ícone do Meu Dia"></p>
 
-Aplicativo mobile feito com [Flet](https://flet.dev) em Python, inspirado no
-LifeHub, **otimizado para Android** — celular e tablet (ex.: MatePad SE de
-~10,4"), vertical e horizontal. Tudo em português, dados salvos em
-**SQLite local** no aparelho (pasta privada do app, via
-`FLET_APP_STORAGE_DATA`). Tema escuro **VS Code Dark+** (fundo `#1E1E1E`,
-superfície `#252526`, acento `#007ACC`), claro coerente e seguir o sistema.
+# Meu Dia — tarefas, estudos e vida num app só
 
-A reforma em 3 fases está completa: fundação (tema, navegação, banco,
-notificações), vida diária (Hoje, Tarefas, Agenda, Hábitos, Objetivos,
-Finanças, Humor, Aniversários, Vencimentos, busca, clima) e **estudos**
-(flashcards com SRS, foco configurável, notas/biblioteca, matérias,
-IA sem travar a tela e estatísticas da semana).
+**Português** · [English](README.en.md)
 
-## Navegação
+Aplicativo **gratuito e de código aberto** para organizar o dia: tarefas,
+hábitos, agenda, flashcards com revisão espaçada, Pomodoro, notas,
+objetivos, finanças pessoais e humor — **offline**, sem cadastro e sem
+nuvem. Feito em [Flet](https://flet.dev) (Python), otimizado para
+**Android** (celular e tablet, vertical e horizontal), com tema escuro
+estilo **VS Code Dark+** e tema claro. Dados salvos em **SQLite local**
+no aparelho; a chave de IA (Gemini/GPT, opcional) fica só no aparelho e
+nunca entra no backup.
+
+> Procurando um **aplicativo de tarefas e hábitos** com **flashcards
+> SRS**, **timer Pomodoro**, **agenda**, **finanças pessoais** e
+> **registro de humor**, que funcione **offline** e seja **open
+> source**? É este. Palavras-chave: aplicativo de tarefas, lista de
+> tarefas, hábitos, flashcards, revisão espaçada, Pomodoro, foco,
+> agenda, calendário, notas, objetivos, metas, finanças pessoais,
+> orçamento, humor, estudo, idiomas, offline, código aberto, Flet,
+> Python, Android, tablet.
+
+## Capturas de tela
+
+| Hoje | Estudar | Assistente de IA |
+|---|---|---|
+| ![Hoje, com clima e semana](docs/screenshots/hoje.jpg) | ![Estudar: flashcards, foco, notas e matérias](docs/screenshots/estudar.jpg) | ![Assistente de IA](docs/screenshots/assistente-ia.jpg) |
+
+| Humor | Configurações |
+|---|---|
+| ![Calendário de humor](docs/screenshots/humor.jpg) | ![Configurações em sub-telas](docs/screenshots/configuracoes.jpg) |
+
+## Baixar e instalar (APK Android)
+
+1. Abra a aba **Actions** deste repositório → última execução verde de
+   **Build APK (Flet)**.
+2. Baixe o artefato **`lifehub-flet-apk`** e instale o APK no aparelho
+   (pode ser preciso permitir instalação de fontes desconhecidas).
+3. Na primeira abertura, uma apresentação curta mostra o app e oferece
+   modelos iniciais (matérias, baralho de inglês, hábitos…).
+
+## O que tem dentro
 
 Barra inferior com **5 destinos** no vertical — **Hoje · Tarefas ·
-Estudar · Vida · Mais** — e rail lateral no horizontal/tablet largo.
-Sub-telas empilham com voltar visível; `SafeArea` mantém o cabeçalho
-abaixo da barra de status. Primeiro uso tem apresentação em 3 passos
-(pulável) com templates iniciais opcionais.
+Estudar · Vida · Mais** — e menu lateral no horizontal/tablet.
 
-- **Hoje** — saudação/data, faixa da semana, clima (Open-Meteo, cidade
-  configurável, cache offline), streak, meta de foco, fila de revisão,
-  **estatísticas da semana** (tarefas, foco, revisões, hábitos + barras
-  por dia), tarefas de hoje/atrasadas, hábitos com check, compromissos,
-  avisos próximos e atalhos. Busca global na lupa.
-- **Tarefas** — caixa de entrada, listas/projetos, subtarefas,
-  prioridade, quando × prazo, matéria, concluir com desfazer, arquivar.
-  Data/hora só por seletor visual: roda estilo iPhone (hora/minuto em
-  bottom sheet) + chips Hoje 19h/Amanhã 9h + calendário — nunca digitar.
-- **Estudar** — flashcards, foco, notas e matérias (detalhes abaixo).
-- **Vida** — estatísticas da semana, objetivos/metas (curto/médio/longo,
-  valor atual/alvo com anel, marcos, ritmo necessário, revisão
-  semanal/mensal, meta financeira ligada às finanças), hábitos
-  (check-in, meta semanal, sequência, histórico), finanças (contas,
-  receitas/despesas/transferências, categorias, orçamento mensal,
-  quanto juntou/falta para objetivo de compra, tudo em R$), humor
-  (calendário mensal com cores + nota), aniversários (contagem
-  regressiva + lembrete) e vencimentos (medicamentos, documentos,
-  itens/garantias + lembrete).
-- **Mais** — busca global, calendário/agenda (dia/semana/mês,
-  recorrência, lembrete, aniversários na grade, exportar/importar ICS),
-  assistente de IA (Gemini/GPT com a sua API key, guardada só no
-  aparelho) e **Configurações** em sub-telas: Aparência, Hoje e clima,
-  Notificações, IA e API, Dados e backup, Permissões e Sobre.
+- **Hoje** — saudação, semana, clima (Open-Meteo, cache offline),
+  sequência de estudo, meta de foco, fila de revisão, estatísticas da
+  semana, tarefas, hábitos, compromissos e atalhos. Busca global.
+- **Tarefas** — listas/projetos, subtarefas, prioridade, prazo,
+  matéria, concluir com desfazer, arquivar. Data/hora só por seletor
+  visual (roda estilo iPhone + calendário), nunca digitando.
+- **Estudar** — flashcards SRS, Pomodoro configurável, notas com
+  autosave e Markdown, matérias/idiomas com cor fixa.
+- **Vida** — objetivos curto/médio/longo (quanto juntou e quanto
+  falta), hábitos com sequência e celebração, finanças (contas,
+  receitas, despesas, orçamento), humor, aniversários e vencimentos
+  (medicamentos, documentos, garantias) com lembrete.
+- **Mais** — agenda dia/semana/mês com importar/exportar ICS,
+  assistente de IA (Gemini/GPT com a sua chave) e Configurações em
+  sub-telas: Aparência, Hoje e clima, Notificações, IA e API, Dados e
+  backup, Permissões e Sobre.
+- **Lembretes com som** no Android, mesmo com o app fechado.
 
 ## Estudos (fase 3)
 
@@ -206,7 +224,7 @@ revisão e de um foco sem perder nada.
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-86 testes cobrem banco/migração preservando dados, backup
+145 testes cobrem banco/migração preservando dados, backup
 (mesclar/substituir sem API key), SRS, tema Dark+, navegação de 5
 destinos, layout do flashcard, notificações (nativa simulada + reserva
 SnackBar), a fase 2 inteira (formatação R$/datas, tarefas, agenda com
@@ -224,7 +242,7 @@ autosave, e a construção de todas as telas em 390×844 e 1280×800
 ## Estrutura
 
 ```
-lifehub-flet/
+meu-dia/ (repositório lifehub-flet)
 ├── main.py                        # atalho para rodar da raiz (Codespace/local)
 ├── pyproject.toml                 # metadados, dependências (flet, notifications, audio) e permissão de alarme exato
 ├── requirements.txt               # flet[all] + flet-notifications + flet-audio (1.1.4)
@@ -262,3 +280,30 @@ lifehub-flet/
 │       └── tools.py               # ferramentas do app p/ IA
 └── tests/                         # banco, IA, layout, fundação, fases 2 e 3
 ```
+
+## Contribuir
+
+Contribuições são bem-vindas — de quem usa e de quem programa:
+
+- **Achou um erro ou tem uma ideia?** Abra uma *issue* contando o que
+  aconteceu (aparelho, Android, o que você esperava).
+- **Quer programar?** Faça um fork, rode os testes
+  (`.venv/bin/python -m unittest discover -s tests -v`), mantenha o
+  padrão do projeto (pt-BR, dados locais, sem segredos no código) e
+  abra um *pull request*. Boas primeiras contribuições: testes de
+  interação, tradução, acessibilidade, novos modelos de baralho/nota.
+- Antes de enviar, confira APIs do Flet na versão fixada (1.1.4) — ele
+  muda classes entre versões. O repositório tem um agente revisor em
+  [`.github/agents/revisor-lifehub.agent.md`](.github/agents/revisor-lifehub.agent.md)
+  que relata erros, legibilidade e desempenho.
+
+## Sobre
+
+Feito por **Suricatos Anônimos** — de pé, vigiando a tecnologia pra você.
+
+- Instagram: [@suricatos_anonimos](https://www.instagram.com/suricatos_anonimos/)
+- GitHub: [suricatosanonimos](https://github.com/suricatosanonimos)
+- Portal: [suricatosanonimos.github.io](https://suricatosanonimos.github.io)
+
+Se o Meu Dia te ajudar, siga o perfil, compartilhe com quem estuda e
+conte pra gente o que faltou. 🐾

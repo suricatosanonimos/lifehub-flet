@@ -1,6 +1,6 @@
 """Tela Hoje (fase 2): saudação/data, faixa da semana, tarefas de
 hoje/atrasadas, compromissos, hábitos com check, meta de foco,
-revisão de flashcards vencidos, streak, clima (Open-Meteo com cache)
+revisão de cartões vencidos, sequência, clima (Open-Meteo com cache)
 e atalhos. Responde "o que faço agora?" numa tela só.
 """
 
@@ -15,7 +15,8 @@ from app import tema, util
 from app.agenda import abrir_editor_evento
 
 
-def _cartao_clima(page, banco, navegar, atualizar, estado):
+def _cartao_clima(page, banco, navegar, atualizar, estado,
+                  ainda_hoje=None):
     if banco.obter_config(clima.CHAVE_ATIVO, "1") == "0":
         return None
     cidade = banco.obter_config(clima.CHAVE_CIDADE, "").strip()
@@ -42,7 +43,10 @@ def _cartao_clima(page, banco, navegar, atualizar, estado):
         def buscar():
             try:
                 novo = clima.atualizar(banco)
-                if novo and atualizar:
+                # Só redesenha se a pessoa ainda estiver no Hoje e a
+                # sessão viva — nunca redesenha a tela errada.
+                if novo and atualizar and \
+                        (ainda_hoje is None or ainda_hoje()):
                     atualizar()
             except Exception:
                 pass
@@ -76,7 +80,7 @@ def _cartao_clima(page, banco, navegar, atualizar, estado):
                     color=ft.Colors.ON_SURFACE_VARIANT),
         ], spacing=1, expand=True, tight=True),
         ft.IconButton(ft.Icons.SETTINGS_OUTLINED,
-                      tooltip="Cidade do clima",
+                      tooltip="Cidade do clima", width=48, height=48,
                       icon_color=ft.Colors.ON_SURFACE_VARIANT,
                       on_click=lambda e: navegar("config_hoje")),
     ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -84,7 +88,7 @@ def _cartao_clima(page, banco, navegar, atualizar, estado):
 
 
 def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
-              estado_app=None) -> ft.Column:
+              estado_app=None, ainda_hoje=None) -> ft.Column:
     atualizar = atualizar or (lambda: navegar("hoje"))
     estado = {}
     if estado_app is not None:
@@ -119,11 +123,12 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
                         size=14, color=ft.Colors.ON_SURFACE_VARIANT),
             ], spacing=2, expand=True, tight=True),
             ft.IconButton(ft.Icons.SEARCH, tooltip="Buscar em tudo",
-                          icon_size=26,
+                          icon_size=26, width=48, height=48,
                           on_click=lambda e: navegar("busca")),
         ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
     ]
-    cartao_clima = _cartao_clima(page, banco, navegar, atualizar, estado)
+    cartao_clima = _cartao_clima(page, banco, navegar, atualizar,
+                                 estado, ainda_hoje)
     if cartao_clima:
         controles.append(cartao_clima)
 
@@ -168,7 +173,7 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
         ))
     controles.append(ft.Row(controls=celulas, spacing=6))
 
-    # Streak + meta de foco + revisão
+    # Sequência + meta de foco + revisão
     controles.append(ft.ResponsiveRow(controls=[
         comp.cartao(ft.Row(controls=[
             ft.Icon(ft.Icons.LOCAL_FIRE_DEPARTMENT, color=tema.ACENTO,
@@ -214,11 +219,12 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
     ], spacing=12, run_spacing=12))
 
     # Estatísticas da semana (fase 3)
-    controles.append(estatisticas.cartao_semana(banco, navegar))
+    controles.append(estatisticas.cartao_semana(banco, navegar, page))
 
     # Tarefas de hoje / atrasadas
     def linha_tarefa(tarefa, atrasada=False):
-        def alternar(e, tid=tarefa["id"], titulo=tarefa["titulo"]):
+        def alternar(e, tid=tarefa["id"], titulo=tarefa["titulo"],
+                     lembrete=tarefa["lembrete"]):
             banco.alternar_tarefa(tid, bool(e.control.value))
             if e.control.value and servico:
                 servico.cancelar_lembrete("tarefa", tid)
@@ -226,6 +232,9 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
             if e.control.value:
                 def desfazer(ev):
                     banco.alternar_tarefa(tid, False)
+                    if servico and lembrete:
+                        servico.agendar_lembrete(
+                            "tarefa", tid, f"Tarefa: {titulo}", lembrete)
                     atualizar()
                 comp.notificar_acao(page, f"“{titulo}” concluída.",
                                     "Desfazer", desfazer)
@@ -235,7 +244,8 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
         if tarefa["prioridade"] == "alta":
             detalhes.append("Prioridade alta")
         return comp.cartao(ft.Row(controls=[
-            ft.Checkbox(value=False, on_change=alternar, scale=1.2),
+            comp.caixa(f"Concluir tarefa {tarefa['titulo']}", False,
+                       alternar, scale=1.2),
             ft.Column(controls=[
                 ft.Text(tarefa["titulo"], size=15.5,
                         weight=ft.FontWeight.W_500),
@@ -251,7 +261,8 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
     controles.append(ft.Row(controls=[
         ft.Text("TAREFAS DE HOJE", size=13, weight=ft.FontWeight.BOLD,
                 color=ft.Colors.ON_SURFACE_VARIANT, expand=True),
-        ft.TextButton("Ver todas", on_click=lambda e: navegar("tarefas")),
+        ft.TextButton("Ver todas", height=48,
+                          on_click=lambda e: navegar("tarefas")),
     ], vertical_alignment=ft.CrossAxisAlignment.CENTER))
     if tarefas_hoje:
         ids_atrasadas = {t["id"] for t in grupos["atrasadas"]}
@@ -264,16 +275,16 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
     else:
         controles.append(comp.estado_vazio(
             ft.Icons.TASK_ALT, "Tudo em dia",
-            "Nenhuma tarefa vencendo hoje. Que tal revisar flashcards "
+            "Nenhuma tarefa vencendo hoje. Que tal revisar cartões "
             "adiantado ou focar um pouco?",
-            "Revisar flashcards", lambda e: navegar("flashcards")))
+            "Revisar cartões", lambda e: navegar("flashcards")))
 
     # Hábitos do dia
     if habitos:
         controles.append(ft.Row(controls=[
             ft.Text("HÁBITOS DE HOJE", size=13, weight=ft.FontWeight.BOLD,
                     color=ft.Colors.ON_SURFACE_VARIANT, expand=True),
-            ft.TextButton("Ver hábitos",
+            ft.TextButton("Ver hábitos", height=48,
                           on_click=lambda e: navegar("habitos")),
         ], vertical_alignment=ft.CrossAxisAlignment.CENTER))
         itens = []
@@ -294,8 +305,9 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
                 f"{util.formatar_numero(habito['meta_valor'])} "
                 f"{habito['meta_unidade']} • sequência "
                 f"{item['sequencia']}",
-                leading=ft.Checkbox(value=item["feito_hoje"],
-                                    on_change=alternar, scale=1.15),
+                leading=comp.caixa(
+                    f"Marcar hábito {habito['nome']} como feito hoje",
+                    item["feito_hoje"], alternar),
                 trailing=comp.pontinho(habito["cor"], 14)))
         controles.append(comp.lista_itens(itens))
 
@@ -303,7 +315,7 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
     controles.append(ft.Row(controls=[
         ft.Text("COMPROMISSOS", size=13, weight=ft.FontWeight.BOLD,
                 color=ft.Colors.ON_SURFACE_VARIANT, expand=True),
-        ft.TextButton("Calendário",
+        ft.TextButton("Calendário", height=48,
                       on_click=lambda e: navegar("calendario")),
     ], vertical_alignment=ft.CrossAxisAlignment.CENTER))
     if compromissos:

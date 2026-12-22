@@ -1,4 +1,4 @@
-"""Ferramentas do LifeHub chamáveis pela IA (estrutura preparada p/ MCP).
+"""Ferramentas do Meu Dia chamáveis pela IA (estrutura preparada p/ MCP).
 
 Cada ferramenta tem nome, descrição, parâmetros e a função que a executa
 sobre o banco local. Nesta versão o assistente de IA usa esse registro
@@ -11,6 +11,10 @@ incluem a API key nem configurações.
 """
 
 from datetime import date
+
+# Teto de itens por listagem: o resultado volta para o modelo (custa
+# tokens e pode estourar o contexto); quem precisa de mais, filtra.
+LIMITE_LISTAGEM = 30
 
 
 def registro(banco) -> dict:
@@ -69,12 +73,13 @@ def registro(banco) -> dict:
             "executar": criar_tarefa,
         },
         "listar_tarefas": {
-            "descricao": "Lista as tarefas (pendentes primeiro).",
+            "descricao": "Lista até 30 tarefas (pendentes primeiro).",
             "parametros": {},
             "executar": lambda: [
                 {"id": t["id"], "titulo": t["titulo"],
                  "feita": bool(t["feita"]), "prazo": t["prazo"]}
-                for t in banco.listar_tarefas(incluir_subtarefas=False)],
+                for t in banco.listar_tarefas(
+                    incluir_subtarefas=False)[:LIMITE_LISTAGEM]],
         },
         "criar_nota": {
             "descricao": "Cria uma nota (Markdown leve; materia e tags "
@@ -85,11 +90,11 @@ def registro(banco) -> dict:
             "executar": criar_nota,
         },
         "listar_notas": {
-            "descricao": "Lista as notas recentes (título e tags).",
+            "descricao": "Lista até 30 notas recentes (título e tags).",
             "parametros": {},
             "executar": lambda: [
                 {"id": n["id"], "titulo": n["titulo"], "tags": n["tags"]}
-                for n in banco.listar_notas()[:20]],
+                for n in banco.listar_notas()[:LIMITE_LISTAGEM]],
         },
         "criar_flashcard": {
             "descricao": "Cria um cartão de estudo (baralho/materia "
@@ -115,7 +120,7 @@ def registro(banco) -> dict:
                  "aprendendo": int(b["aprendendo"] or 0),
                  "vencidos": int(b["vencidos"] or 0),
                  "total": int(b["total_cartoes"] or 0)}
-                for b in banco.listar_baralhos()],
+                for b in banco.listar_baralhos()[:LIMITE_LISTAGEM]],
         },
         "criar_materia": {
             "descricao": "Cria matéria (tipo estudo) ou idioma.",
@@ -129,7 +134,7 @@ def registro(banco) -> dict:
             "parametros": {},
             "executar": lambda: [
                 {"id": m["id"], "nome": m["nome"], "tipo": m["tipo"]}
-                for m in banco.listar_materias()],
+                for m in banco.listar_materias()[:LIMITE_LISTAGEM]],
         },
         "criar_evento": {
             "descricao": "Marca um compromisso no calendário "
@@ -153,7 +158,7 @@ def registro(banco) -> dict:
             "executar": lambda: [
                 {"id": o["id"], "titulo": o["titulo"],
                  "prazo": o["prazo"], "concluido": bool(o["concluido"])}
-                for o in banco.listar_objetivos()],
+                for o in banco.listar_objetivos()[:LIMITE_LISTAGEM]],
         },
         "proximos_eventos": {
             "descricao": "Lista os próximos compromissos do calendário.",
@@ -161,7 +166,7 @@ def registro(banco) -> dict:
             "executar": lambda: [
                 {"titulo": e["titulo"], "dia": e["dia"],
                  "hora": e["hora"]}
-                for e in banco.proximos_eventos()],
+                for e in banco.proximos_eventos(limite=LIMITE_LISTAGEM)],
         },
         "registrar_habito": {
             "descricao": "Marca um hábito como feito hoje (pelo nome).",

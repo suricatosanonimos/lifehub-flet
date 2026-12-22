@@ -80,14 +80,14 @@ def abrir_roda_hora(page, hora_atual: str | None, ao_confirmar,
         comp.fechar_dialogo(page)
         ao_confirmar(f"{hora:02d}:{minuto:02d}")
 
-    acoes = [ft.TextButton("Cancelar",
+    acoes = [ft.TextButton("Cancelar", height=48,
                            on_click=lambda e: comp.fechar_dialogo(page))]
     if permitir_sem_hora:
         def limpar(e):
             comp.fechar_dialogo(page)
             if ao_limpar:
                 ao_limpar()
-        acoes.append(ft.TextButton("Sem hora", on_click=limpar))
+        acoes.append(ft.TextButton("Sem hora", height=48, on_click=limpar))
     acoes.append(comp.botao_primario("Confirmar", ft.Icons.CHECK, confirmar))
     _folha(page, ft.Column(controls=[
         ft.Text(titulo, size=18, weight=ft.FontWeight.W_600),
@@ -227,9 +227,10 @@ def abrir_data_hora(page, valor_iso: str | None, ao_confirmar,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ))
         acoes = [ft.TextButton(
-            "Cancelar", on_click=lambda e: comp.fechar_dialogo(page))]
+            "Cancelar", height=48,
+            on_click=lambda e: comp.fechar_dialogo(page))]
         if permitir_limpar:
-            acoes.append(ft.TextButton("Limpar", on_click=limpar))
+            acoes.append(ft.TextButton("Limpar", height=48, on_click=limpar))
         acoes.append(comp.botao_primario("Confirmar", ft.Icons.CHECK,
                                          confirmar))
         controles.append(ft.Row(
@@ -270,7 +271,7 @@ def abrir_dia_mes_ano(page, dia: int, mes: int, ano: int | None,
                            vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ),
         ft.Row(controls=[
-            ft.TextButton("Cancelar",
+            ft.TextButton("Cancelar", height=48,
                           on_click=lambda e: comp.fechar_dialogo(page)),
             comp.botao_primario("Confirmar", ft.Icons.CHECK, confirmar),
         ], alignment=ft.MainAxisAlignment.END, spacing=8),
@@ -289,13 +290,15 @@ def campo_visual(rotulo: str, valor_texto: str, icone, on_click,
     ]
     if ao_limpar:
         controles.append(ft.IconButton(
-            ft.Icons.CLOSE, tooltip="Limpar", icon_size=18,
+            ft.Icons.CLOSE, tooltip="Limpar", icon_size=20,
+            width=48, height=48,
             on_click=lambda e: ao_limpar()))
     controles.append(ft.Icon(ft.Icons.CHEVRON_RIGHT,
                              color=ft.Colors.ON_SURFACE_VARIANT))
     return ft.Column(controls=[
         comp.rotulo_campo(rotulo),
         ft.Container(
+            min_height=56,
             padding=ft.Padding.symmetric(vertical=12, horizontal=14),
             border_radius=comp.RAIO,
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
@@ -321,19 +324,34 @@ def chips_escolha(opcoes, atual, ao_escolher) -> ft.Row:
 
 
 def dropdown(rotulo: str, opcoes, valor=None, expand: bool = True):
-    """opcoes: [(chave, texto)]; valor None vira '' (opção vazia)."""
+    """opcoes: [(chave, texto)]; valor None vira '' (opção vazia).
+
+    Valor atual fora das opções (item arquivado/excluído) entra como
+    opção extra rotulada — Dropdown com valor sem opção quebra a tela.
+    """
+    opcoes = list(opcoes)
+    if valor not in (None, "") and \
+            str(valor) not in {str(chave) for chave, _ in opcoes}:
+        opcoes.append((valor, f"Atual ({valor}) — arquivado/indisponível"))
+    kwargs = {"expand": expand} if expand else {}
     return ft.Dropdown(
         label=rotulo,
         value="" if valor is None else str(valor),
-        border_radius=comp.RAIO, filled=True, expand=expand,
+        border_radius=comp.RAIO, filled=True,
         options=[ft.DropdownOption(key=str(chave), text=texto)
                  for chave, texto in opcoes],
+        **kwargs,
     )
 
 
 def dropdown_materia(banco, valor=None, rotulo: str = "Matéria"):
-    opcoes = [("", "Sem matéria")] + [
-        (m["id"], m["nome"]) for m in banco.listar_materias()]
+    ativas = banco.listar_materias()
+    opcoes = [("", "Sem matéria")] + [(m["id"], m["nome"]) for m in ativas]
+    if valor and valor not in {m["id"] for m in ativas}:
+        materia = banco.obter_materia(valor)
+        if materia is not None:
+            opcoes.append(
+                (materia["id"], f"{materia['nome']} (arquivada)"))
     return dropdown(rotulo, opcoes, valor)
 
 
@@ -374,7 +392,7 @@ def abrir_roda_duracao(page, minutos_atual: int, ao_confirmar,
                            vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ),
         ft.Row(controls=[
-            ft.TextButton("Cancelar",
+            ft.TextButton("Cancelar", height=48,
                           on_click=lambda e: comp.fechar_dialogo(page)),
             comp.botao_primario("Confirmar", ft.Icons.CHECK, confirmar),
         ], alignment=ft.MainAxisAlignment.END, spacing=8),
@@ -391,12 +409,14 @@ def stepper(rotulo: str, valor_texto: str, ao_diminuir, ao_aumentar,
     controles.append(ft.Text(rotulo, size=14.5, expand=True))
     controles.append(ft.IconButton(
         ft.Icons.REMOVE_CIRCLE_OUTLINE, tooltip="Diminuir",
+        width=48, height=48,
         on_click=lambda e: ao_diminuir()))
     controles.append(ft.Text(valor_texto, size=15,
                              weight=ft.FontWeight.W_600,
                              text_align=ft.TextAlign.CENTER, width=86))
     controles.append(ft.IconButton(
         ft.Icons.ADD_CIRCLE_OUTLINE, tooltip="Aumentar",
+        width=48, height=48,
         on_click=lambda e: ao_aumentar()))
     return ft.Row(controls=controles, spacing=4,
                   vertical_alignment=ft.CrossAxisAlignment.CENTER)

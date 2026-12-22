@@ -7,11 +7,65 @@ fora da thread da interface, com progresso e botão desabilitado.
 """
 
 
+import threading
+
 import flet as ft
 
 from app import componentes as comp
 from app import ia, seletores, tema
-from app.flashcards import _em_thread
+
+# Teto da operação inteira (o chat pode fazer até 4 chamadas de rede,
+# cada uma com o timeout de app/ia.py). Passou disso, a tela é
+# liberada mesmo se a rede nunca responder.
+TEMPO_LIMITE_IA = 210
+
+
+def _executar_ia(page, estado, trabalho, ao_terminar, redesenhar=None,
+                 timeout=TEMPO_LIMITE_IA):
+    """Roda trabalho() fora da UI e SEMPRE libera a tela no fim.
+
+    Erro de rede/formato, exceção ao salvar o resultado ou timeout:
+    em todos os casos estado["ocupado"] volta a False e a tela
+    redesenha — nada de ficar "ocupada" para sempre. Resultado que
+    chega depois do timeout é ignorado (não sobrescreve a tela).
+    """
+    estado["ocupado"] = True
+    geracao = estado.get("_geracao_ia", 0) + 1
+    estado["_geracao_ia"] = geracao
+    concluido = threading.Event()
+
+    def finalizar(resultado, erro):
+        if concluido.is_set() or estado.get("_geracao_ia") != geracao:
+            return  # resultado tardio de uma operação já encerrada
+        concluido.set()
+        try:
+            ao_terminar(resultado, erro)
+        except Exception as exc:  # ex.: falha ao salvar o resultado
+            comp.notificar(page, f"Não consegui concluir: {exc}",
+                           ft.Icons.ERROR_OUTLINE)
+        finally:
+            estado["ocupado"] = False
+            if redesenhar is not None:
+                try:
+                    redesenhar()
+                except Exception:
+                    pass
+
+    def executar():
+        try:
+            resultado, erro = trabalho(), None
+        except Exception as exc:  # rede, formato, timeout da API...
+            resultado, erro = None, exc
+        finalizar(resultado, erro)
+
+    def vigiar():
+        if not concluido.wait(timeout):
+            finalizar(None, ia.ErroIA(
+                "A IA demorou demais para responder, então liberei a "
+                "tela. Confira a conexão e tente de novo."))
+
+    threading.Thread(target=executar, daemon=True).start()
+    threading.Thread(target=vigiar, daemon=True).start()
 
 
 def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
@@ -21,8 +75,12 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
     area = ft.Column(spacing=14, tight=True)
 
     def configuracao():
-        return (banco.obter_config("ia_provedor", "gemini"),
-                banco.obter_config("ia_chave", "").strip())
+        provedor = banco.obter_config("ia_provedor", "gemini")
+        # Modelo editável nas configurações (vazio = padrão do app);
+        # app/ia.py valida o nome e devolve erro claro se estiver ruim.
+        return (provedor,
+                banco.obter_config("ia_chave", "").strip(),
+                banco.obter_config(f"ia_modelo_{provedor}", ""))
 
     def redesenhar():
         area.controls = _conteudo()
@@ -50,22 +108,19 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
             return
         if sem_chave():
             return
-        provedor, chave = configuracao()
+        provedor, chave, modelo = configuracao()
         historico = list(estado["historico"])
         estado["historico"].append(("Você", mensagem))
         campo.value = ""
-        estado["ocupado"] = True
-        redesenhar()
 
         def trabalho():
             from app.tools import registro
 
             return ia.conversar_com_ferramentas(
                 provedor, chave, mensagem, registro(banco),
-                historico_chat=historico)
+                historico_chat=historico, modelo=modelo)
 
         def terminou(resposta, erro):
-            estado["ocupado"] = False
             if erro is not None:
                 estado["historico"].append(
                     ("IA", f"Não consegui responder: {erro}"))
@@ -73,7 +128,8 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
                 estado["historico"].append(("IA", resposta))
             redesenhar()
 
-        _em_thread(page, trabalho, terminou)
+        _executar_ia(page, estado, trabalho, terminou, redesenhar)
+        redesenhar()
 
     def gerar_flashcards(campo_texto, seletor_baralho, quantidade):
         if estado["ocupado"]:
@@ -83,17 +139,15 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
             return
         if sem_chave():
             return
-        provedor, chave = configuracao()
+        provedor, chave, modelo = configuracao()
         texto = campo_texto.value
         baralho_id = seletores.valor_dropdown(seletor_baralho)
-        estado["ocupado"] = True
-        redesenhar()
 
         def trabalho():
-            return ia.gerar_flashcards(provedor, chave, texto, quantidade)
+            return ia.gerar_flashcards(provedor, chave, texto, quantidade,
+                                       modelo=modelo)
 
         def terminou(cartoes, erro):
-            estado["ocupado"] = False
             if erro is not None:
                 redesenhar()
                 comp.notificar(page, f"Erro: {erro}",
@@ -107,7 +161,8 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
                 page, f"{len(cartoes)} cartão(ões) criado(s)! "
                       "Veja em Estudar → Flashcards.", ft.Icons.SCHOOL)
 
-        _em_thread(page, trabalho, terminou)
+        _executar_ia(page, estado, trabalho, terminou, redesenhar)
+        redesenhar()
 
     def gerar_resumo(campo_texto, seletor_materia):
         if estado["ocupado"]:
@@ -118,17 +173,14 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
             return
         if sem_chave():
             return
-        provedor, chave = configuracao()
+        provedor, chave, modelo = configuracao()
         texto = campo_texto.value
         materia_id = seletores.valor_dropdown(seletor_materia)
-        estado["ocupado"] = True
-        redesenhar()
 
         def trabalho():
-            return ia.gerar_resumo(provedor, chave, texto)
+            return ia.gerar_resumo(provedor, chave, texto, modelo=modelo)
 
         def terminou(resultado, erro):
-            estado["ocupado"] = False
             if erro is not None:
                 redesenhar()
                 comp.notificar(page, f"Erro: {erro}",
@@ -142,7 +194,8 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
                 page, f"Nota “{titulo}” criada! Veja em Estudar → Notas.",
                 ft.Icons.NOTE_ADD)
 
-        _em_thread(page, trabalho, terminou)
+        _executar_ia(page, estado, trabalho, terminou, redesenhar)
+        redesenhar()
 
     # ---------------------------------------------------------- montagem
     def _secao(icone, titulo, cor, conteudo):
@@ -162,16 +215,20 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
         controles = [
             comp.cabecalho(
                 ft.Icons.SMART_TOY, "Assistente de IA",
-                "Chat, flashcards e resumos com a sua API key — "
-                "sem travar a tela.", cor=tema.CORES_MATERIA[1]),
+                "Chat, flashcards e resumos usando a sua chave de IA "
+                "(API key) — sem travar a tela.",
+                cor=tema.CORES_MATERIA[1]),
         ]
         if not configuracao()[1]:
             controles.append(comp.cartao(ft.Column(controls=[
                 ft.Text("Falta configurar a IA", size=16,
                         weight=ft.FontWeight.W_600),
-                ft.Text("Informe o provedor e a sua API key (fica só "
-                        "neste aparelho, nunca no backup) para usar o "
-                        "assistente.",
+                ft.Text("A “API key” é a sua chave pessoal de acesso à "
+                        "IA (como uma senha do serviço, criada no site "
+                        "do Google ou da OpenAI). Informe o provedor e "
+                        "cole a chave: ela fica só neste aparelho, "
+                        "nunca no backup, e o uso é cobrado na sua "
+                        "conta do provedor.",
                         size=13.5, color=ft.Colors.ON_SURFACE_VARIANT),
                 comp.botao_primario(
                     "Configurar IA", ft.Icons.KEY,
@@ -224,8 +281,15 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
             ft.Row(controls=[
                 ft.TextButton(
                     "Limpar conversa", icon=ft.Icons.CLEANING_SERVICES,
-                    on_click=lambda e: (estado.update(historico=[]),
-                                        redesenhar())),
+                    disabled=ocupado or not estado["historico"],
+                    on_click=lambda e: comp.confirmar(
+                        page, "Limpar a conversa?",
+                        "As mensagens desta conversa somem da tela. "
+                        "Tarefas, notas e cartões já criados pela IA "
+                        "continuam salvos.",
+                        "Limpar",
+                        lambda: (estado.update(historico=[]),
+                                 redesenhar()))),
             ], alignment=ft.MainAxisAlignment.END),
         ]))
 

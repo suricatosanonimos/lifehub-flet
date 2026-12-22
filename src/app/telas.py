@@ -6,14 +6,70 @@ em main.py). As telas de módulo da fase 2 moram em app/hoje.py,
 app/tarefas.py, app/agenda.py, app/vida.py e app/busca.py.
 """
 
+import json
+import threading
+
 import flet as ft
 
 from app import componentes as comp
+from app import ia
 from app import tema as paleta
 from app import util
 from app.templates import TEMPLATES, aplicar_templates
 
 CHAVE_ONBOARDING = "onboarding_concluido"
+
+# Teto do arquivo de backup importado: protege de arquivo gigante/
+# errado travar o aparelho ao ler e interpretar o JSON.
+LIMITE_BACKUP_BYTES = 50 * 1024 * 1024
+
+
+def _tamanho_legivel(nbytes: int) -> str:
+    if nbytes >= 1024 * 1024:
+        return f"{nbytes / (1024 * 1024):.1f} MB".replace(".", ",")
+    return f"{max(1, round(nbytes / 1024))} KB"
+
+
+def _contar_registros_backup(texto: str) -> int:
+    """Quantos registros o backup tem (para a confirmação de substituir).
+
+    Conta direto do JSON lido, sem depender de função do backup.py.
+    Levanta ValueError com mensagem clara se não for um backup válido.
+    """
+    try:
+        pacote = json.loads(texto)
+    except (ValueError, TypeError) as erro:
+        raise ValueError(
+            "Arquivo de backup inválido (não é JSON).") from erro
+    if not isinstance(pacote, dict) \
+            or pacote.get("formato") != "lifehub-backup":
+        raise ValueError("Este arquivo não é um backup do Meu Dia.")
+    dados = pacote.get("dados")
+    if not isinstance(dados, dict):
+        raise ValueError("Backup sem dados.")
+    total = 0
+    for linhas in dados.values():
+        if isinstance(linhas, list):
+            total += len(linhas)
+    return total
+
+
+def _file_picker(page):
+    """Um FilePicker só por página (reaproveitado a cada exportar/importar).
+
+    Criar um novo a cada clique acumulava serviços em page.services.
+    """
+    seletor = getattr(page, "_lifehub_file_picker", None)
+    if seletor is None:
+        seletor = ft.FilePicker()
+        try:
+            page._lifehub_file_picker = seletor
+        except Exception:
+            pass
+    servicos = getattr(page, "services", None)
+    if servicos is not None and seletor not in servicos:
+        servicos.append(seletor)
+    return seletor
 
 
 def _hub(cabecalho_controle, itens):
@@ -184,7 +240,7 @@ def tela_configuracoes(page, banco, navegar) -> ft.Column:
                 cor=paleta.CORES_MATERIA[4],
                 on_click=lambda e: navegar("config_permissoes")),
             comp.item_lista(
-                "Sobre", "LifeHub, GitHub e Instagram",
+                "Sobre", "Meu Dia, GitHub e Instagram",
                 icone=ft.Icons.INFO_OUTLINED,
                 on_click=lambda e: navegar("config_sobre")),
         ])
@@ -234,8 +290,6 @@ def tela_config_aparencia(page, banco, atualizar) -> ft.Column:
 
 def tela_config_hoje(page, banco, atualizar) -> ft.Column:
     """Nome na saudação, cidade do clima (Open-Meteo) e meta de foco."""
-    import threading
-
     from app import clima
 
     campo_nome = comp.campo_texto(
@@ -253,7 +307,8 @@ def tela_config_hoje(page, banco, atualizar) -> ft.Column:
         status.value = (f"Último clima salvo: {cache.get('cidade')} "
                         f"{round(cache['temperatura'])}°C "
                         f"({cache.get('descricao', '')})."
-                        if cache.get("temperatura") is not None else "")
+                        if isinstance(cache.get("temperatura"),
+                                      (int, float)) else "")
 
     def salvar(e):
         cidade_antiga = banco.obter_config(clima.CHAVE_CIDADE, "")
@@ -431,7 +486,7 @@ def tela_config_notificacoes(page, banco, atualizar, servico=None):
     def testar(e):
         if servico:
             servico._rodar(servico.mostrar_agora(
-                "LifeHub", "Teste de notificação — som e vibração ok?"))
+                "Meu Dia", "Teste de notificação — som e vibração ok?"))
         else:
             comp.notificar(page, "Teste de notificação.")
 
@@ -470,9 +525,12 @@ def tela_config_notificacoes(page, banco, atualizar, servico=None):
 
 
 def tela_config_ia(page, banco, atualizar) -> ft.Column:
+    provedor_inicial = banco.obter_config("ia_provedor", "gemini")
+    if provedor_inicial not in ia.MODELOS:
+        provedor_inicial = "gemini"
     provedor = ft.Dropdown(
         label="Provedor de IA",
-        value=banco.obter_config("ia_provedor", "gemini"),
+        value=provedor_inicial,
         border_radius=comp.RAIO, filled=True, expand=True,
         options=[
             ft.DropdownOption(key="gemini", text="Gemini (Google)"),
@@ -480,40 +538,117 @@ def tela_config_ia(page, banco, atualizar) -> ft.Column:
         ],
     )
     chave = comp.campo_texto(
-        "API key (fica só neste aparelho)",
+        "Sua chave de IA (API key)",
         value=banco.obter_config("ia_chave", ""),
+        hint_text="Cole aqui a chave criada no site do provedor",
         password=True, can_reveal_password=True, expand=True)
     chave.prefix_icon = ft.Icons.KEY
+    campo_modelo = comp.campo_texto(
+        "Modelo (deixe vazio para usar o padrão)",
+        value=banco.obter_config(f"ia_modelo_{provedor_inicial}", ""),
+        hint_text=f"Padrão atual: {ia.MODELOS[provedor_inicial]}",
+        expand=True)
+    campo_modelo.prefix_icon = ft.Icons.SMART_TOY_OUTLINED
+    texto_padrao = ft.Text("", size=12.5,
+                           color=ft.Colors.ON_SURFACE_VARIANT)
+
+    def mostrar_padrao():
+        atual = provedor.value or "gemini"
+        texto_padrao.value = (
+            f"Modelo padrão do app para este provedor: "
+            f"{ia.MODELOS.get(atual, '')}. Se o provedor aposentar o "
+            "modelo e a IA parar com erro de modelo não encontrado, "
+            "escreva aqui o nome novo indicado pelo provedor — não "
+            "precisa atualizar o app.")
+
+    def trocar_provedor(e):
+        atual = provedor.value or "gemini"
+        campo_modelo.value = banco.obter_config(
+            f"ia_modelo_{atual}", "")
+        campo_modelo.hint_text = f"Padrão atual: {ia.MODELOS.get(atual, '')}"
+        campo_modelo.error = None
+        mostrar_padrao()
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    provedor.on_select = trocar_provedor
+    mostrar_padrao()
+
+    def usar_padrao(e):
+        campo_modelo.value = ""
+        campo_modelo.error = None
+        try:
+            page.update(campo_modelo)
+        except Exception:
+            pass
 
     def salvar(e):
-        banco.salvar_config("ia_provedor", provedor.value)
+        atual = provedor.value or "gemini"
+        digitado = (campo_modelo.value or "").strip()
+        try:
+            modelo = ia.normalizar_modelo(atual, digitado)
+        except ia.ErroIA as erro:
+            comp.erro_campo(campo_modelo, str(erro))
+            comp.notificar(page, str(erro), ft.Icons.ERROR_OUTLINE)
+            return
+        banco.salvar_config("ia_provedor", atual)
         banco.salvar_config("ia_chave", (chave.value or "").strip())
+        # Igual ao padrão (ou vazio) grava vazio: assim, quando o app
+        # atualizar o padrão, a pessoa acompanha sem mexer aqui.
+        banco.salvar_config(
+            f"ia_modelo_{atual}",
+            "" if not digitado or modelo == ia.MODELOS.get(atual)
+            else modelo)
         comp.notificar(page, "Configuração salva neste aparelho.")
 
     return comp.tela([
         comp.cabecalho(ft.Icons.KEY, "IA e API",
                        "Sua chave, suas regras.", cor=paleta.CORES_MATERIA[1]),
         comp.cartao(ft.Column(controls=[
+            ft.Text(
+                "“API key” é a sua chave pessoal de acesso à IA — como "
+                "uma senha do serviço, criada na sua conta do Google "
+                "(Gemini) ou da OpenAI (GPT). É com ela que o app fala "
+                "com a IA, e o uso é cobrado na sua conta do provedor.",
+                size=13, color=ft.Colors.ON_SURFACE_VARIANT),
             ft.Row(controls=[provedor]),
             ft.Row(controls=[chave]),
+            ft.Row(controls=[campo_modelo]),
+            ft.Row(controls=[
+                ft.TextButton("Usar o modelo padrão",
+                              icon=ft.Icons.RESTART_ALT,
+                              on_click=usar_padrao),
+            ], alignment=ft.MainAxisAlignment.END),
+            texto_padrao,
             comp.botao_primario("Salvar configuração", ft.Icons.SAVE,
                                 salvar),
             ft.Text(
                 "A chave fica guardada só no banco local deste aparelho: "
                 "nunca vai para o código, para o repositório nem para o "
-                "arquivo de backup.",
+                "arquivo de backup. Não compartilhe a chave com ninguém.",
                 size=12.5, color=ft.Colors.ON_SURFACE_VARIANT),
         ], spacing=14, tight=True)),
     ], spacing=14)
 
 
 def tela_config_dados(page, banco, atualizar, servico=None) -> ft.Column:
+    """Exportar/importar backup sem travar a tela.
+
+    Gerar, ler, contar e importar rodam em thread; arquivo tem teto de
+    tamanho; substituir mostra quantos registros o backup tem antes
+    de confirmar; o FilePicker é um só (ver _file_picker).
+    """
     from app import backup
 
     campo_importar = comp.campo_texto(
         "Cole aqui o conteúdo do backup (JSON)",
+        hint_text="…ou toque em Escolher arquivo",
         multiline=True, min_lines=4, max_lines=8)
     modo = {"valor": "mesclar"}
+    estado = {"ocupado": False, "arquivo_texto": None}
+    status = ft.Text("", size=13, color=ft.Colors.ON_SURFACE_VARIANT)
     seletor_modo = ft.SegmentedButton(
         segments=[
             ft.Segment(value="mesclar", label=ft.Text("Mesclar")),
@@ -528,16 +663,41 @@ def tela_config_dados(page, banco, atualizar, servico=None) -> ft.Column:
 
     seletor_modo.on_change = trocar_modo
 
-    def exportar(e):
-        texto = backup.exportar_json(banco)
+    botoes = {}
 
-        async def salvar_arquivo():
+    def definir_ocupado(ocupado, mensagem=""):
+        estado["ocupado"] = ocupado
+        status.value = mensagem
+        for botao in botoes.values():
+            botao.disabled = ocupado
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    # ---------------------------------------------------------- exportar
+    def mostrar_json(texto_json):
+        campo = comp.campo_texto(
+            "Backup (JSON) — copie e guarde num lugar seguro",
+            value=texto_json, multiline=True, min_lines=8,
+            max_lines=14, read_only=True)
+        page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text("Exportar backup"),
+            content=ft.Container(width=560, content=campo),
+            actions=[ft.TextButton(
+                "Fechar", on_click=lambda ev: comp.fechar_dialogo(page))],
+            actions_alignment=ft.MainAxisAlignment.END))
+
+    def exportar(e):
+        if estado["ocupado"]:
+            return
+        definir_ocupado(True, "Gerando o backup…")
+
+        async def salvar_arquivo(texto):
             try:
-                seletor = ft.FilePicker()
-                page.services.append(seletor)
-                caminho = await seletor.save_file(
-                    dialog_title="Salvar backup do LifeHub",
-                    file_name="lifehub-backup.json",
+                caminho = await _file_picker(page).save_file(
+                    dialog_title="Salvar backup do Meu Dia",
+                    file_name="meu-dia-backup.json",
                     allowed_extensions=["json"],
                     src_bytes=texto.encode("utf-8"))
                 if caminho:
@@ -548,76 +708,175 @@ def tela_config_dados(page, banco, atualizar, servico=None) -> ft.Column:
             # Reserva: mostra o JSON para copiar/compartilhar manualmente.
             mostrar_json(texto)
 
-        def mostrar_json(texto_json):
-            campo = comp.campo_texto(
-                "Backup (JSON) — copie e guarde num lugar seguro",
-                value=texto_json, multiline=True, min_lines=8,
-                max_lines=14, read_only=True)
-            page.show_dialog(ft.AlertDialog(
-                modal=True, title=ft.Text("Exportar backup"),
-                content=ft.Container(width=560, content=campo),
-                actions=[ft.TextButton(
-                    "Fechar", on_click=lambda ev: comp.fechar_dialogo(page))],
-                actions_alignment=ft.MainAxisAlignment.END))
+        def gerar():
+            try:
+                texto = backup.exportar_json(banco)
+            except Exception:
+                definir_ocupado(False)
+                comp.notificar(
+                    page, "Não consegui gerar o backup agora. "
+                          "Tente de novo.", ft.Icons.ERROR_OUTLINE)
+                return
+            try:
+                if getattr(page, "run_task", None):
+                    page.run_task(salvar_arquivo, texto)
+                else:
+                    mostrar_json(texto)
+            finally:
+                definir_ocupado(False)
 
-        if getattr(page, "run_task", None):
-            page.run_task(salvar_arquivo)
-        else:
-            mostrar_json(texto)
+        threading.Thread(target=gerar, daemon=True).start()
 
-    def importar_texto(texto):
-        try:
-            contagem = backup.importar(banco, texto, modo["valor"])
-        except ValueError as erro:
-            comp.erro_campo(campo_importar, str(erro))
-            comp.notificar(page, str(erro), ft.Icons.ERROR_OUTLINE)
-            return
-        total = sum(contagem.values())
-        if servico:
-            servico.reagendar_tudo()
-        atualizar()
-        comp.notificar(page, f"Backup importado ({modo['valor']}): "
-                             f"{total} registro(s).")
+    # ---------------------------------------------------------- importar
+    def executar_importacao(texto):
+        definir_ocupado(True, "Importando o backup…")
+
+        def importar_thread():
+            try:
+                contagem = backup.importar(banco, texto, modo["valor"])
+            except ValueError as erro:
+                definir_ocupado(False)
+                comp.erro_campo(campo_importar, str(erro))
+                comp.notificar(page, str(erro), ft.Icons.ERROR_OUTLINE)
+                return
+            except Exception:
+                definir_ocupado(False)
+                comp.notificar(
+                    page, "Não consegui importar: o arquivo pode estar "
+                          "corrompido. Nada foi alterado.",
+                    ft.Icons.ERROR_OUTLINE)
+                return
+            total = sum(contagem.values())
+            estado["arquivo_texto"] = None
+            if servico:
+                try:
+                    servico.reagendar_tudo()
+                except Exception:
+                    pass
+            definir_ocupado(False)
+            try:
+                atualizar()
+            except Exception:
+                pass
+            comp.notificar(page, f"Backup importado ({modo['valor']}): "
+                                 f"{total} registro(s).")
+
+        threading.Thread(target=importar_thread, daemon=True).start()
 
     def importar(e):
-        texto = (campo_importar.value or "").strip()
+        if estado["ocupado"]:
+            return
+        texto = (campo_importar.value or "").strip() \
+            or estado["arquivo_texto"] or ""
         if not texto:
             comp.erro_campo(campo_importar,
                             "Cole o backup ou escolha o arquivo.")
             return
-        if modo["valor"] == "substituir":
-            comp.confirmar(
-                page, "Substituir todos os dados?",
-                "Os dados atuais deste aparelho serão apagados e "
-                "trocados pelos do backup. A API key da IA é mantida.",
-                "Substituir", lambda: importar_texto(texto),
-                destrutivo=True)
-        else:
-            importar_texto(texto)
+        tamanho = len(texto.encode("utf-8"))
+        if tamanho > LIMITE_BACKUP_BYTES:
+            mensagem = (f"Este backup tem {_tamanho_legivel(tamanho)}, "
+                        f"acima do limite de "
+                        f"{_tamanho_legivel(LIMITE_BACKUP_BYTES)}. "
+                        "Confira se é o arquivo certo.")
+            comp.erro_campo(campo_importar, mensagem)
+            comp.notificar(page, mensagem, ft.Icons.ERROR_OUTLINE)
+            return
+        definir_ocupado(True, "Conferindo o backup…")
+
+        def preparar():
+            try:
+                registros = _contar_registros_backup(texto)
+            except ValueError as erro:
+                definir_ocupado(False)
+                comp.erro_campo(campo_importar, str(erro))
+                comp.notificar(page, str(erro), ft.Icons.ERROR_OUTLINE)
+                return
+            definir_ocupado(False)
+            if modo["valor"] == "substituir":
+                comp.confirmar(
+                    page, "Substituir todos os dados?",
+                    f"O backup tem {registros} registro(s). Os dados "
+                    "atuais deste aparelho serão apagados e trocados "
+                    "pelos do backup. A chave da IA é mantida.",
+                    "Substituir", lambda: executar_importacao(texto),
+                    destrutivo=True)
+            else:
+                executar_importacao(texto)
+
+        threading.Thread(target=preparar, daemon=True).start()
 
     def escolher_arquivo(e):
+        if estado["ocupado"]:
+            return
+
         async def escolher():
             try:
-                seletor = ft.FilePicker()
-                page.services.append(seletor)
-                arquivos = await seletor.pick_files(
-                    dialog_title="Escolher backup do LifeHub",
+                arquivos = await _file_picker(page).pick_files(
+                    dialog_title="Escolher backup do Meu Dia",
                     allowed_extensions=["json"], with_data=True)
             except Exception:
                 arquivos = []
-            if arquivos and arquivos[0].bytes:
-                campo_importar.value = arquivos[0].bytes.decode(
-                    "utf-8", errors="replace")
-                campo_importar.error = None
+            if not arquivos:
+                return
+            arquivo = arquivos[0]
+            dados = arquivo.bytes or b""
+            tamanho = arquivo.size or len(dados)
+            if tamanho > LIMITE_BACKUP_BYTES or \
+                    len(dados) > LIMITE_BACKUP_BYTES:
+                comp.notificar(
+                    page,
+                    f"Arquivo grande demais ({_tamanho_legivel(tamanho)}; "
+                    f"limite de {_tamanho_legivel(LIMITE_BACKUP_BYTES)}). "
+                    "Confira se é o backup certo.",
+                    ft.Icons.ERROR_OUTLINE)
+                return
+            definir_ocupado(True, "Lendo o arquivo…")
+
+            def ler():
                 try:
-                    page.update()
-                except Exception:
-                    pass
+                    texto = dados.decode("utf-8")
+                    registros = _contar_registros_backup(texto)
+                except (UnicodeDecodeError, ValueError) as erro:
+                    definir_ocupado(False)
+                    comp.notificar(
+                        page,
+                        str(erro) if isinstance(erro, ValueError) else
+                        "Este arquivo não é um backup válido do Meu Dia.",
+                        ft.Icons.ERROR_OUTLINE)
+                    return
+                estado["arquivo_texto"] = texto
+                campo_importar.value = ""
+                definir_ocupado(
+                    False,
+                    f"Arquivo “{arquivo.name}” carregado: {registros} "
+                    f"registro(s), {_tamanho_legivel(len(dados))}. "
+                    "Confira o modo acima e toque em Importar.")
                 comp.notificar(page, "Arquivo carregado. Confira o modo "
                                      "e toque em Importar.")
 
+            threading.Thread(target=ler, daemon=True).start()
+
         if getattr(page, "run_task", None):
             page.run_task(escolher)
+
+    # Colar texto manualmente descarta o arquivo carregado antes.
+    anterior = campo_importar.on_change
+
+    def ao_colar(e):
+        if anterior:
+            anterior(e)
+        if (campo_importar.value or "").strip():
+            estado["arquivo_texto"] = None
+
+    campo_importar.on_change = ao_colar
+
+    botoes["exportar"] = comp.botao_primario(
+        "Exportar backup", ft.Icons.DOWNLOAD, exportar)
+    botoes["escolher"] = ft.OutlinedButton(
+        "Escolher arquivo", icon=ft.Icons.UPLOAD_FILE, height=50,
+        on_click=escolher_arquivo)
+    botoes["importar"] = comp.botao_primario(
+        "Importar", ft.Icons.UPLOAD, importar)
 
     return comp.tela([
         comp.cabecalho(ft.Icons.BACKUP, "Dados e backup",
@@ -626,25 +885,23 @@ def tela_config_dados(page, banco, atualizar, servico=None) -> ft.Column:
         comp.cartao(ft.Column(controls=[
             ft.Text("Exportar", size=16, weight=ft.FontWeight.W_600),
             ft.Text("Gera um arquivo JSON com tarefas, notas, cartões, "
-                    "objetivos e demais dados. A API key da IA nunca "
+                    "objetivos e demais dados. A chave da IA nunca "
                     "entra no backup.",
                     size=13, color=ft.Colors.ON_SURFACE_VARIANT),
-            comp.botao_primario("Exportar backup", ft.Icons.DOWNLOAD,
-                                exportar),
+            botoes["exportar"],
         ], spacing=10, tight=True)),
         comp.cartao(ft.Column(controls=[
             ft.Text("Importar", size=16, weight=ft.FontWeight.W_600),
             ft.Text("Mesclar mantém o que existe e adiciona o backup. "
-                    "Substituir apaga o atual e restaura o backup.",
+                    "Substituir apaga o atual e restaura o backup "
+                    "(a tela mostra quantos registros ele tem antes "
+                    "de confirmar).",
                     size=13, color=ft.Colors.ON_SURFACE_VARIANT),
             seletor_modo,
             campo_importar,
-            ft.Row(controls=[
-                ft.OutlinedButton("Escolher arquivo",
-                                  icon=ft.Icons.UPLOAD_FILE, height=50,
-                                  on_click=escolher_arquivo),
-                comp.botao_primario("Importar", ft.Icons.UPLOAD, importar),
-            ], wrap=True, spacing=10, run_spacing=10),
+            ft.Row(controls=[botoes["escolher"], botoes["importar"]],
+                   wrap=True, spacing=10, run_spacing=10),
+            status,
         ], spacing=12, tight=True)),
     ], spacing=14)
 
@@ -672,7 +929,7 @@ def tela_config_permissoes(page, banco, navegar=None, servico=None):
     ]
     controles = [
         comp.cabecalho(ft.Icons.LOCK, "Permissões",
-                       "O que o LifeHub pede, e por quê — sem letra miúda.",
+                       "O que o Meu Dia pede, e por quê — sem letra miúda.",
                        cor=paleta.CORES_MATERIA[4]),
         comp.lista_itens([
             comp.item_lista(titulo, detalhe, icone=icone, trailing=ft.Text(""))
@@ -683,7 +940,7 @@ def tela_config_permissoes(page, banco, navegar=None, servico=None):
                     weight=ft.FontWeight.W_600),
             ft.Text("Alguns aparelhos (ex.: Huawei) atrasam avisos de "
                     "apps em segundo plano. Se um lembrete atrasar, "
-                    "libere o LifeHub da otimização de bateria nas "
+                    "libere o Meu Dia da otimização de bateria nas "
                     "configurações do Android.",
                     size=13, color=ft.Colors.ON_SURFACE_VARIANT),
         ], spacing=6, tight=True)),
@@ -698,19 +955,21 @@ def tela_config_permissoes(page, banco, navegar=None, servico=None):
 def tela_config_sobre(page, banco, atualizar=None) -> ft.Column:
     return comp.tela([
         comp.cabecalho(ft.Icons.INFO, "Sobre",
-                       "LifeHub — sua vida de estudos organizada."),
+                       "Meu Dia — sua vida de estudos organizada."),
         comp.cartao(ft.Column(controls=[
-            ft.Text("LifeHub 0.5.0", size=20, weight=ft.FontWeight.BOLD),
+            ft.Text("Meu Dia 0.6.0", size=20, weight=ft.FontWeight.BOLD),
             ft.Text("Tarefas, estudos, foco, objetivos e finanças num "
                     "app só, com dados salvos neste aparelho. Feito por "
                     "Suricatos Anônimos.",
                     size=14, color=ft.Colors.ON_SURFACE_VARIANT),
             ft.Row(controls=[
                 ft.OutlinedButton(
-                    "GitHub", icon=ft.Icons.CODE, height=50,
+                    "GitHub · suricatosanonimos", icon=ft.Icons.CODE,
+                    height=50,
                     url="https://github.com/suricatosanonimos"),
                 ft.OutlinedButton(
-                    "Instagram", icon=ft.Icons.CAMERA_ALT, height=50,
+                    "Instagram · @suricatos_anonimos",
+                    icon=ft.Icons.CAMERA_ALT, height=50,
                     url="https://www.instagram.com/suricatos_anonimos/"),
             ], wrap=True, spacing=10, run_spacing=10),
         ], spacing=12, tight=True)),
@@ -719,7 +978,7 @@ def tela_config_sobre(page, banco, atualizar=None) -> ft.Column:
 
 # --------------------------------------------------------------- onboarding
 _PASSOS = [
-    (ft.Icons.TODAY, "Bem-vindo ao LifeHub",
+    (ft.Icons.TODAY, "Bem-vindo ao Meu Dia",
      "Hoje mostra o que importa agora: tarefas, revisões vencidas e "
      "seu foco do dia. Sem cadastro, sem nuvem — tudo neste aparelho."),
     (ft.Icons.SCHOOL, "Estude com revisão espaçada",
@@ -789,6 +1048,12 @@ def tela_onboarding(page, banco, estado, ao_concluir) -> ft.Column:
                 leading=ft.Checkbox(value=escolhido, on_change=alternar),
                 trailing=ft.Text(""), on_click=alternar))
         controles.append(comp.lista_itens(itens))
+        controles.append(ft.Row(controls=[
+            ft.OutlinedButton(
+                "Siga @suricatos_anonimos no Instagram",
+                icon=ft.Icons.CAMERA_ALT, height=50,
+                url="https://www.instagram.com/suricatos_anonimos/"),
+        ], alignment=ft.MainAxisAlignment.CENTER, wrap=True))
     controles += [
         ft.Row(controls=[
             ft.TextButton("Pular", on_click=concluir, height=50),

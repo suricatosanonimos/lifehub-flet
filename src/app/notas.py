@@ -37,6 +37,77 @@ def _palavras(texto: str) -> int:
     return len([p for p in re.split(r"\s+", (texto or "").strip()) if p])
 
 
+def _obter_nota(banco, nota_id):
+    """Nota pelo id (None se não existe), sem depender de um método."""
+    try:
+        return banco.obter_nota(nota_id)
+    except Exception:
+        for nota in banco.listar_notas(incluir_arquivadas=True):
+            if nota["id"] == nota_id:
+                return nota
+        return None
+
+
+class AutosaveNota:
+    """Autosave com geração + lock: edição nova nunca é sobrescrita.
+
+    Cada edição agenda uma gravação com um número de geração. Se uma
+    gravação antiga acorda depois de uma edição mais nova (timer da
+    tela anterior, gravação lenta no banco), ela é descartada — quem
+    grava é a mais nova. O lock serializa gravações simultâneas, e
+    falha é reportada em ao_terminar(erro), nunca silenciosa.
+    Vive no estado da tela (sobrevive a redesenhar/trocar de aba).
+    """
+
+    def __init__(self, atraso: float = 1.2):
+        self.atraso = atraso
+        self._geracao = 0
+        self._timer = None
+        self._lock = threading.Lock()
+        self._trava_geracao = threading.Lock()
+
+    def _nova_geracao(self) -> int:
+        with self._trava_geracao:
+            self._geracao += 1
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            return self._geracao
+
+    def agendar(self, gravar, ao_terminar=None):
+        geracao = self._nova_geracao()
+        timer = threading.Timer(
+            self.atraso, lambda: self._executar(geracao, gravar,
+                                                 ao_terminar))
+        timer.daemon = True
+        with self._trava_geracao:
+            self._timer = timer
+        timer.start()
+
+    def agora(self, gravar, ao_terminar=None) -> bool:
+        """Grava já (voltar/trocar de modo); False se falhou."""
+        return self._executar(self._nova_geracao(), gravar, ao_terminar)
+
+    def cancelar(self):
+        """Descarta gravação pendente (ex.: nota acabou de ser excluída)."""
+        self._nova_geracao()
+
+    def _executar(self, geracao, gravar, ao_terminar) -> bool:
+        erro = None
+        with self._lock:
+            if geracao != self._geracao:
+                return True  # vencida: a edição nova grava depois
+            try:
+                gravar()
+            except Exception as exc:
+                erro = exc
+        if geracao != self._geracao:
+            return erro is None  # edição nova já assumiu o status
+        if ao_terminar is not None:
+            ao_terminar(erro)
+        return erro is None
+
+
 def tela_notas(page, banco, atualizar, estado=None,
                navegar=None) -> ft.Column:
     estado = estado if estado is not None else {}
@@ -47,7 +118,7 @@ def tela_notas(page, banco, atualizar, estado=None,
     estado.setdefault("editando_id", None)  # None=lista, 0=nova, id=nota
     estado.setdefault("modo", "editar")
     area = ft.Column(spacing=14, tight=True)
-    timer = {"autosave": None}
+    autosave = estado.setdefault("_autosave", AutosaveNota())
 
     def redesenhar():
         area.controls = _conteudo()
@@ -77,84 +148,17 @@ def tela_notas(page, banco, atualizar, estado=None,
         estado.update(editando_id=nota_id, nova_id=nota_id)
 
     # ---------------------------------------------------------- lista
-    def _vista_lista():
+    def _resultados_notas():
+        """Só os cartões/estado vazio — a busca redesenha só isto,
+        sem reconstruir o campo (que perderia foco/cursor ao digitar)."""
         notas = banco.buscar_notas(
             estado["busca"], materia_id=estado["materia_id"],
             tag=estado["tag"], incluir_arquivadas=estado["arquivadas"])
         materias = {m["id"]: m for m in banco.listar_materias(
             incluir_arquivadas=True)}
-        campo_busca = comp.campo_texto(
-            "Buscar nas notas", value=estado["busca"], expand=True)
-        campo_busca.prefix_icon = ft.Icons.SEARCH
-
-        def ao_buscar(e):
-            estado["busca"] = campo_busca.value or ""
-            redesenhar()
-
-        campo_busca.on_submit = ao_buscar
-        controles = [
-            comp.cabecalho(
-                ft.Icons.NOTE, "Notas",
-                "Biblioteca pessoal: resumos, ideias e fichas, "
-                "com Markdown e salvamento automático.",
-                cor=tema.CORES_MATERIA[5]),
-            ft.Row(controls=[
-                comp.botao_primario("Nova nota", ft.Icons.NOTE_ADD,
-                                    lambda e: abrir(0)),
-                ft.OutlinedButton(
-                    "Arquivadas" if not estado["arquivadas"]
-                    else "Ver ativas",
-                    icon=ft.Icons.ARCHIVE_OUTLINED
-                    if not estado["arquivadas"] else ft.Icons.UNARCHIVE,
-                    height=50,
-                    on_click=lambda e: (
-                        estado.update(arquivadas=not estado["arquivadas"]),
-                        redesenhar())),
-            ], wrap=True, spacing=10, run_spacing=10),
-            ft.Row(controls=[campo_busca,
-                              comp.botao_primario("Buscar",
-                                                  ft.Icons.SEARCH,
-                                                  ao_buscar)]),
-        ]
-        if banco.listar_materias():
-            controles.append(ft.Row(
-                controls=[comp.chip_filtro(
-                    "Todas as matérias", estado["materia_id"] is None,
-                    lambda e: (estado.update(materia_id=None),
-                               redesenhar()))] + [
-                    comp.chip_filtro(
-                        m["nome"], estado["materia_id"] == m["id"],
-                        lambda e, mid=m["id"]: (
-                            estado.update(materia_id=mid), redesenhar()),
-                        cor=m["cor"])
-                    for m in banco.listar_materias()],
-                wrap=True, spacing=8, run_spacing=8))
-        tags = banco.listar_tags_notas()
-        if tags:
-            controles.append(ft.Row(
-                controls=[comp.chip_filtro(
-                    "Todas as tags", not estado["tag"],
-                    lambda e: (estado.update(tag=""), redesenhar()))] + [
-                    comp.chip_filtro(
-                        f"#{tag}", estado["tag"] == tag,
-                        lambda e, t=tag: (estado.update(tag=t),
-                                           redesenhar()))
-                    for tag in tags[:14]],
-                wrap=True, spacing=8, run_spacing=8))
-        controles.append(ft.Column(controls=[
-            comp.titulo_secao("Começar de um modelo"),
-            ft.Row(controls=[
-                comp.chip_filtro(
-                    modelo[0], False,
-                    lambda e, chave=chave: abrir(
-                        0, template=chave,
-                        materia_id=estado["materia_id"]))
-                for chave, modelo in NOTAS_MODELO.items()
-            ], wrap=True, spacing=8, run_spacing=8),
-        ], spacing=6, tight=True))
 
         if not notas:
-            controles.append(comp.estado_vazio(
+            return [comp.estado_vazio(
                 ft.Icons.NOTE_ADD,
                 "Nenhuma nota aqui" if not estado["busca"]
                 else "Nada encontrado",
@@ -162,8 +166,7 @@ def tela_notas(page, banco, atualizar, estado=None,
                 "Comece em branco ou de um modelo acima."
                 if not estado["busca"] else
                 "Tente outro termo, matéria ou tag.",
-                "Criar nota", lambda e: abrir(0)))
-            return controles
+                "Criar nota", lambda e: abrir(0))]
 
         cartoes = []
         for nota in notas:
@@ -227,6 +230,7 @@ def tela_notas(page, banco, atualizar, estado=None,
                                 comp.confirmar_exclusao(
                                     page, f"a nota “{n['titulo']}”",
                                     lambda nid=n["id"]: (
+                                        autosave.cancelar(),
                                         banco.excluir_nota(nid),
                                         redesenhar()))),
                         ]),
@@ -244,9 +248,133 @@ def tela_notas(page, banco, atualizar, estado=None,
             ], spacing=10, tight=True),
                 col={"xs": 12, "md": 6, "lg": 4},
                 on_click=lambda e, nid=nota["id"]: abrir(nid)))
-        controles.append(ft.ResponsiveRow(
+        return [ft.ResponsiveRow(
             controls=cartoes, spacing=12, run_spacing=12,
-            vertical_alignment=ft.CrossAxisAlignment.START))
+            vertical_alignment=ft.CrossAxisAlignment.START)]
+
+
+    def _vista_lista():
+        campo_busca = comp.campo_texto(
+            "Buscar nas notas", value=estado["busca"], expand=True,
+            hint_text="Título, conteúdo ou tag — busca ao digitar…")
+        campo_busca.prefix_icon = ft.Icons.SEARCH
+        resultados = ft.Column(spacing=14, tight=True)
+
+        def desenhar_resultados():
+            resultados.controls = _resultados_notas()
+            try:
+                resultados.page  # fora da página (outra aba): não mexe
+            except Exception:
+                return
+            try:
+                page.update(resultados)
+            except Exception:
+                pass
+
+        def ao_buscar(e=None):
+            timer = estado.pop("_busca_timer", None)
+            if timer is not None:
+                timer.cancel()
+            estado["busca"] = campo_busca.value or ""
+            desenhar_resultados()
+
+        def ao_digitar(e):
+            # Debounce: espera parar de digitar, sem perder o foco.
+            timer = estado.get("_busca_timer")
+            if timer is not None:
+                timer.cancel()
+            novo = threading.Timer(0.35, ao_buscar)
+            novo.daemon = True
+            estado["_busca_timer"] = novo
+            novo.start()
+
+        anterior = campo_busca.on_change
+
+        def encadeado(e):
+            if anterior:
+                anterior(e)
+            ao_digitar(e)
+
+        campo_busca.on_change = encadeado
+        campo_busca.on_submit = ao_buscar
+
+        def limpar_busca(e):
+            campo_busca.value = ""
+            ao_buscar()
+            try:
+                page.update(campo_busca)
+            except Exception:
+                pass
+
+        controles = [
+            comp.cabecalho(
+                ft.Icons.NOTE, "Notas",
+                "Biblioteca pessoal: resumos, ideias e fichas, "
+                "com Markdown e salvamento automático.",
+                cor=tema.CORES_MATERIA[5]),
+            ft.Row(controls=[
+                comp.botao_primario("Nova nota", ft.Icons.NOTE_ADD,
+                                    lambda e: abrir(0)),
+                ft.OutlinedButton(
+                    "Arquivadas" if not estado["arquivadas"]
+                    else "Ver ativas",
+                    icon=ft.Icons.ARCHIVE_OUTLINED
+                    if not estado["arquivadas"] else ft.Icons.UNARCHIVE,
+                    height=50,
+                    on_click=lambda e: (
+                        estado.update(arquivadas=not estado["arquivadas"]),
+                        redesenhar())),
+            ], wrap=True, spacing=10, run_spacing=10),
+            ft.Row(controls=[
+                campo_busca,
+                ft.IconButton(ft.Icons.CLEAR, tooltip="Limpar busca",
+                              on_click=limpar_busca),
+                comp.botao_primario("Buscar", ft.Icons.SEARCH, ao_buscar),
+            ], spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Text("A busca acontece ao digitar e olha título, "
+                    "conteúdo e tags. Combine com matéria/tag abaixo.",
+                    size=12.5, color=ft.Colors.ON_SURFACE_VARIANT),
+        ]
+        materias_lista = banco.listar_materias()
+        if materias_lista:
+            controles.append(ft.Row(
+                controls=[comp.chip_filtro(
+                    "Todas as matérias", estado["materia_id"] is None,
+                    lambda e: (estado.update(materia_id=None),
+                               redesenhar()))] + [
+                    comp.chip_filtro(
+                        m["nome"], estado["materia_id"] == m["id"],
+                        lambda e, mid=m["id"]: (
+                            estado.update(materia_id=mid), redesenhar()),
+                        cor=m["cor"])
+                    for m in materias_lista],
+                wrap=True, spacing=8, run_spacing=8))
+        tags = banco.listar_tags_notas()
+        if tags:
+            controles.append(ft.Row(
+                controls=[comp.chip_filtro(
+                    "Todas as tags", not estado["tag"],
+                    lambda e: (estado.update(tag=""), redesenhar()))] + [
+                    comp.chip_filtro(
+                        f"#{tag}", estado["tag"] == tag,
+                        lambda e, t=tag: (estado.update(tag=t),
+                                           redesenhar()))
+                    for tag in tags[:14]],
+                wrap=True, spacing=8, run_spacing=8))
+        controles.append(ft.Column(controls=[
+            comp.titulo_secao("Começar de um modelo"),
+            ft.Row(controls=[
+                comp.chip_filtro(
+                    modelo[0], False,
+                    lambda e, chave=chave: abrir(
+                        0, template=chave,
+                        materia_id=estado["materia_id"]))
+                for chave, modelo in NOTAS_MODELO.items()
+            ], wrap=True, spacing=8, run_spacing=8),
+        ], spacing=6, tight=True))
+        resultados.controls = _resultados_notas()
+        controles.append(resultados)
         return controles
 
     # ---------------------------------------------------------- editor
@@ -263,8 +391,11 @@ def tela_notas(page, banco, atualizar, estado=None,
         campo_tags = comp.campo_texto(
             "Tags separadas por vírgula", value=nota["tags"], expand=True)
         campo_tags.prefix_icon = ft.Icons.TAG
-        seletor_materia = seletores.dropdown_materia(
-            banco, nota["materia_id"])
+        try:
+            seletor_materia = seletores.dropdown_materia(
+                banco, nota["materia_id"])
+        except Exception:
+            seletor_materia = seletores.dropdown_materia(banco, None)
         status = ft.Text(
             f"Salvo · atualizada {util.formatar_quando(nota['atualizada_em'])}",
             size=12.5, color=ft.Colors.ON_SURFACE_VARIANT)
@@ -278,29 +409,49 @@ def tela_notas(page, banco, atualizar, estado=None,
 
         atualizar_contador()
 
-        def salvar(agora=False):
+        def salvar(agora=False) -> bool:
+            # Snapshot do momento da edição: a gravação atrasada não
+            # lê campos de uma tela já redesenhada, e a geração do
+            # AutosaveNota descarta snapshot vencido por edição nova.
+            foto = {
+                "titulo": campo_titulo.value or "",
+                "conteudo": campo_corpo.value or "",
+                "tags": (campo_tags.value or "").strip(),
+                "materia_id": seletores.valor_dropdown(seletor_materia),
+            }
+
             def gravar():
-                banco.atualizar_nota_campos(
-                    nota_id, titulo=campo_titulo.value or "",
-                    conteudo=campo_corpo.value or "",
-                    tags=(campo_tags.value or "").strip(),
-                    materia_id=seletores.valor_dropdown(seletor_materia))
-                status.value = ("Salvo automaticamente às "
-                                f"{datetime.now():%H:%M:%S}")
+                if _obter_nota(banco, nota_id) is None:
+                    raise ValueError(
+                        "esta nota não existe mais (foi excluída?)")
+                banco.atualizar_nota_campos(nota_id, **foto)
+
+            def terminou(erro):
+                if erro is not None:
+                    # Falha nunca é silenciosa: status + aviso, e o
+                    # texto continua na tela para tentar de novo.
+                    status.value = ("Não consegui salvar — continue "
+                                    "editando ou volte para tentar "
+                                    "de novo.")
+                    status.color = ft.Colors.ERROR
+                    comp.notificar(
+                        page, f"Autosave da nota falhou: {erro}",
+                        ft.Icons.ERROR_OUTLINE)
+                else:
+                    status.value = ("Salvo automaticamente às "
+                                    f"{datetime.now():%H:%M:%S}")
+                    status.color = ft.Colors.ON_SURFACE_VARIANT
                 try:
-                    page.update()
+                    page.update(status)
                 except Exception:
                     pass
 
-            if timer["autosave"] is not None:
-                timer["autosave"].cancel()
             if agora:
-                gravar()
-            else:
-                status.value = "Editando… (salva sozinho)"
-                timer["autosave"] = threading.Timer(1.2, gravar)
-                timer["autosave"].daemon = True
-                timer["autosave"].start()
+                return autosave.agora(gravar, terminou)
+            status.value = "Editando… (salva sozinho)"
+            status.color = ft.Colors.ON_SURFACE_VARIANT
+            autosave.agendar(gravar, terminou)
+            return True
 
         def ao_editar(e):
             atualizar_contador()
@@ -319,8 +470,9 @@ def tela_notas(page, banco, atualizar, estado=None,
         seletor_materia.on_select = lambda e: salvar(agora=True)
 
         def voltar(e=None):
-            salvar(agora=True)
-            atual = banco.obter_nota(nota_id)
+            if not salvar(agora=True):
+                return  # fica no editor: o aviso já explicou o erro
+            atual = _obter_nota(banco, nota_id)
             if estado.get("nova_id") == nota_id and atual \
                     and atual["titulo"] == "Sem título" \
                     and not (atual["conteudo"] or "").strip():
@@ -350,11 +502,24 @@ def tela_notas(page, banco, atualizar, estado=None,
         )
 
         def trocar_modo(e):
-            salvar(agora=True)
+            if not salvar(agora=True):
+                redesenhar()  # mantém o modo atual, sem perder o texto
+                return
             estado["modo"] = list(e.control.selected or ["editar"])[0]
             redesenhar()
 
         seletor_modo.on_change = trocar_modo
+
+        def arquivar_editor():
+            if not salvar(agora=True):
+                return
+            banco.atualizar_nota_campos(
+                nota_id, arquivada=not nota["arquivada"])
+            estado.update(editando_id=None)
+            redesenhar()
+            comp.notificar(page, "Nota arquivada."
+                           if not nota["arquivada"]
+                           else "Nota desarquivada.")
 
         controles = [
             ft.Row(controls=[
@@ -378,21 +543,14 @@ def tela_notas(page, banco, atualizar, estado=None,
                     tooltip="Arquivar" if not nota["arquivada"]
                     else "Desarquivar",
                     icon_color=ft.Colors.ON_SURFACE_VARIANT,
-                    on_click=lambda e: (
-                        salvar(agora=True),
-                        banco.atualizar_nota_campos(
-                            nota_id, arquivada=not nota["arquivada"]),
-                        estado.update(editando_id=None),
-                        redesenhar(),
-                        comp.notificar(page, "Nota arquivada."
-                                       if not nota["arquivada"]
-                                       else "Nota desarquivada."))),
+                    on_click=lambda e: arquivar_editor()),
                 ft.IconButton(
                     ft.Icons.DELETE_OUTLINE, tooltip="Excluir nota",
                     icon_color=ft.Colors.ON_SURFACE_VARIANT,
                     on_click=lambda e: comp.confirmar_exclusao(
                         page, f"a nota “{nota['titulo']}”",
-                        lambda: (banco.excluir_nota(nota_id),
+                        lambda: (autosave.cancelar(),
+                                 banco.excluir_nota(nota_id),
                                  estado.update(editando_id=None),
                                  redesenhar()))),
             ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -430,7 +588,7 @@ def tela_notas(page, banco, atualizar, estado=None,
 
     def _conteudo():
         if estado["editando_id"]:
-            nota = banco.obter_nota(estado["editando_id"])
+            nota = _obter_nota(banco, estado["editando_id"])
             if nota is not None:
                 return _vista_editor(nota)
             estado["editando_id"] = None

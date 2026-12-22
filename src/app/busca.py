@@ -1,6 +1,8 @@
-"""Busca global (fase 2): tarefas, notas, flashcards, objetivos,
+"""Busca global (fase 2): tarefas, notas, cartões de estudo, objetivos,
 eventos, hábitos, aniversários e vencimentos. Tocar leva à tela dona.
 """
+
+import threading
 
 import flet as ft
 
@@ -11,7 +13,7 @@ TIPOS = {
     "tarefa": ("Tarefas", "CHECK_CIRCLE_OUTLINE", tema.PRIMARIA,
                "tarefas"),
     "nota": ("Notas", "NOTE_OUTLINED", tema.CORES_MATERIA[5], "notas"),
-    "flashcard": ("Flashcards", "STYLE_OUTLINED",
+    "flashcard": ("Cartões de estudo", "STYLE_OUTLINED",
                   tema.CORES_MATERIA[1], "flashcards"),
     "evento": ("Compromissos", "EVENT_OUTLINED",
                tema.CORES_MATERIA[0], "calendario"),
@@ -28,8 +30,10 @@ def tela_busca(page, banco, navegar, estado=None,
                estado_app=None) -> ft.Column:
     estado = estado if estado is not None else {}
     estado.setdefault("termo", "")
-    campo = comp.campo_texto("Buscar em tudo…", value=estado["termo"],
-                             autofocus=True, expand=True)
+    campo = comp.campo_texto(
+        "Buscar em tudo…", value=estado["termo"], autofocus=True,
+        expand=True,
+        hint_text="Digite pelo menos 2 letras — a busca é automática")
     campo.prefix_icon = ft.Icons.SEARCH
     area = ft.Column(spacing=12, tight=True)
 
@@ -57,14 +61,15 @@ def tela_busca(page, banco, navegar, estado=None,
                 f"{contagens['tarefas_pendentes']} tarefa(s), "
                 f"{contagens['notas']} nota(s), "
                 f"{contagens['objetivos_abertos']} objetivo(s) e mais. "
-                "Digite pelo menos 2 letras."))
+                "Digite pelo menos 2 letras; os resultados aparecem "
+                "enquanto você digita."))
             return
-        resultados = banco.buscar(termo, limite=60)
+        resultados = banco.buscar(termo, limite=30)
         if not resultados:
             area.controls.append(comp.estado_vazio(
                 ft.Icons.SEARCH_OFF, f"Nada para “{termo}”",
                 "Tente outra palavra — a busca olha tarefas, notas, "
-                "flashcards, objetivos e compromissos."))
+                "cartões de estudo, objetivos e compromissos."))
             return
         for tipo, (rotulo, icone, cor, _rota) in TIPOS.items():
             do_tipo = [r for r in resultados if r["tipo"] == tipo]
@@ -80,19 +85,29 @@ def tela_busca(page, banco, navegar, estado=None,
                 for resultado in do_tipo
             ]))
 
-    def ao_digitar(e):
+    def redesenhar_agora():
         desenhar()
         try:
             page.update()
         except Exception:
             pass
 
+    def ao_digitar(e):
+        # Espera a pessoa parar de digitar (não busca a cada tecla).
+        anterior = estado.pop("_timer_busca", None)
+        if anterior is not None:
+            anterior.cancel()
+        timer = threading.Timer(0.35, redesenhar_agora)
+        timer.daemon = True
+        estado["_timer_busca"] = timer
+        timer.start()
+
     campo.on_change = ao_digitar
-    campo.on_submit = ao_digitar
+    campo.on_submit = lambda e: redesenhar_agora()
     desenhar()
     return comp.tela([
         comp.cabecalho(ft.Icons.SEARCH, "Buscar",
-                       "Tarefas, notas, flashcards, objetivos e agenda."),
+                       "Tarefas, notas, cartões de estudo, objetivos e agenda."),
         ft.Row(controls=[campo], spacing=10),
         area,
     ], spacing=14)

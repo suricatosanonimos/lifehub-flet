@@ -3,9 +3,11 @@ fila do dia, revisão SRS com 4 botões mostrando o intervalo,
 criar/editar/excluir cartão e baralho, importar colando
 "frente;verso", gerar por IA e baralhos-modelo no estado vazio.
 
-Layout seguro (auditoria): nada de Row(wrap=True) com filho expand,
-colunas tight dentro da coluna rolável e cartão de revisão com
-altura definida (300) e alinhamento central — fim do bloco cinza.
+Layout seguro: nada de expand (nem False) dentro de Row(wrap=True) —
+o cliente Flet envolve expand não-nulo em Expanded, inválido no Wrap,
+e o ErrorWidget cinza gigante escondia a lista. Colunas internas
+tight dentro da coluna rolável; cartão de revisão com altura mínima
+flexível (texto longo cresce, a tela rola).
 O estado da sessão vive fora da tela (layout.EstadoApp.flashcards),
 então girar/trocar de aba não perde o cartão atual.
 """
@@ -22,7 +24,6 @@ from app.templates import BARALHOS_MODELO, aplicar_baralho_modelo
 ROTULOS_QUALIDADE = ["De novo", "Difícil", "Bom", "Fácil"]
 CORES_QUALIDADE = [tema.VERMELHO, tema.ACENTO, tema.VERDE_OK,
                    tema.PRIMARIA]
-TEXTOS_QUALIDADE = ["#FFFFFF", "#1E1E1E", "#1E1E1E", "#FFFFFF"]
 
 
 def _em_thread(page, trabalho, ao_terminar):
@@ -118,17 +119,16 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             rotulo="Matéria / idioma")
         cor = {"valor": (baralho["cor"] if baralho and baralho["cor"]
                          else tema.CORES_MATERIA[1])}
-        linha_cores = ft.Row(spacing=6, wrap=True, run_spacing=6)
+        area_cores = ft.Column(spacing=6, tight=True)
 
         def desenhar_cores():
-            linha_cores.controls = [
-                comp.chip_filtro(
-                    "", cor["valor"] == c,
-                    lambda e, escolhida=c: (cor.update(valor=escolhida),
-                                            desenhar_cores(),
-                                            page.update()),
-                    cor=c)
-                for c in tema.CORES_MATERIA]
+            area_cores.controls = [
+                comp.rotulo_campo("Cor do baralho"),
+                comp.seletor_cor(
+                    cor["valor"],
+                    lambda c: (cor.update(valor=c), desenhar_cores(),
+                               page.update())),
+            ]
 
         desenhar_cores()
 
@@ -157,10 +157,9 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             page, "Editar baralho" if baralho else "Novo baralho",
             ft.Column(controls=[
                 campo_nome, campo_descricao,
-                ft.Row(controls=[seletor_materia]),
-                comp.rotulo_campo("Cor do baralho"), linha_cores,
+                ft.Row(controls=[seletor_materia]), area_cores,
             ], spacing=12, tight=True),
-            [ft.TextButton("Cancelar",
+            [ft.TextButton("Cancelar", height=48,
                            on_click=lambda e: comp.fechar_dialogo(page)),
              comp.botao_primario("Salvar baralho", ft.Icons.SAVE, salvar)])
 
@@ -214,7 +213,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                 ft.Row(controls=[seletor_baralho]),
                 ft.Row(controls=[seletor_materia]),
             ], spacing=12, tight=True),
-            [ft.TextButton("Cancelar",
+            [ft.TextButton("Cancelar", height=48,
                            on_click=lambda e: comp.fechar_dialogo(page)),
              comp.botao_primario("Salvar cartão", ft.Icons.SAVE, salvar)])
 
@@ -260,7 +259,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                         size=13, color=ft.Colors.ON_SURFACE_VARIANT),
                 campo, ft.Row(controls=[seletor_baralho]), resultado,
             ], spacing=12, tight=True),
-            [ft.TextButton("Fechar",
+            [ft.TextButton("Fechar", height=48,
                            on_click=lambda e: comp.fechar_dialogo(page)),
              comp.botao_primario("Importar", ft.Icons.UPLOAD, importar)])
 
@@ -334,7 +333,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                 campo, comp.rotulo_campo("Quantidade"), linha_qtd,
                 progresso, status,
             ], spacing=12, tight=True),
-            [ft.TextButton("Cancelar",
+            [ft.TextButton("Cancelar", height=48,
                            on_click=lambda e: comp.fechar_dialogo(page)),
              botao_gerar])
 
@@ -353,7 +352,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             page, "Excluir baralho?",
             ft.Text(f"Você vai excluir o baralho “{baralho['nome']}”. "
                     "Os cartões podem ficar sem baralho ou sair junto."),
-            [ft.TextButton("Cancelar",
+            [ft.TextButton("Cancelar", height=48,
                            on_click=lambda e: comp.fechar_dialogo(page)),
              ft.OutlinedButton("Excluir só o baralho", height=50,
                                on_click=lambda e: excluir(True)),
@@ -415,7 +414,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             comp.barra_progresso(posicao / total if total else 0, cor=cor),
             ft.Container(
-                height=300,
+                min_height=280,
                 border_radius=tema.RAIO,
                 padding=ft.Padding.symmetric(vertical=28, horizontal=24),
                 bgcolor=ft.Colors.SURFACE_CONTAINER,
@@ -428,15 +427,20 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                         ft.Row(controls=[
                             comp.pontinho(cor, 10),
                             ft.Text(rotulo, size=13,
-                                    weight=ft.FontWeight.BOLD, color=cor),
+                                    weight=ft.FontWeight.BOLD,
+                                    color=tema.cor_texto(cor, page)),
                             *([ft.Text(f"· {materia['nome']}", size=13,
                                        color=ft.Colors.ON_SURFACE_VARIANT)]
                               if materia else []),
                         ], spacing=8,
                             alignment=ft.MainAxisAlignment.CENTER),
-                        ft.Text(texto, size=26, weight=ft.FontWeight.W_600,
-                                text_align=ft.TextAlign.CENTER,
-                                selectable=True),
+                        ft.Text(
+                            texto,
+                            size=26 if len(texto) <= 90 else
+                            21 if len(texto) <= 220 else 17,
+                            weight=ft.FontWeight.W_600,
+                            text_align=ft.TextAlign.CENTER,
+                            selectable=True),
                         ft.Text(
                             "Toque no cartão para ver a resposta"
                             if not virado else
@@ -455,22 +459,27 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             ], alignment=ft.MainAxisAlignment.CENTER))
         else:
             previsao = banco.previsao_intervalos(cartao)
+            escuro = tema.eh_escuro(page)
+            textos = [ft.Colors.ON_ERROR,
+                      "#1E1E1E" if escuro else "#FFFFFF",
+                      "#1E1E1E" if escuro else "#FFFFFF",
+                      ft.Colors.ON_PRIMARY]
             botoes = []
             for qualidade in range(4):
                 botoes.append(ft.FilledButton(
                     content=ft.Column(controls=[
                         ft.Text(ROTULOS_QUALIDADE[qualidade], size=16,
                                 weight=ft.FontWeight.BOLD,
-                                color=TEXTOS_QUALIDADE[qualidade],
+                                color=textos[qualidade],
                                 text_align=ft.TextAlign.CENTER),
                         ft.Text(previsao[qualidade][1], size=12.5,
-                                color=TEXTOS_QUALIDADE[qualidade],
+                                color=textos[qualidade],
                                 text_align=ft.TextAlign.CENTER),
                     ], spacing=0, tight=True,
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER),
                     height=64, col={"xs": 6, "sm": 3},
                     bgcolor=CORES_QUALIDADE[qualidade],
-                    color=TEXTOS_QUALIDADE[qualidade],
+                    color=textos[qualidade],
                     on_click=lambda e, q=qualidade: responder(q)))
             controles.append(ft.ResponsiveRow(
                 controls=botoes, spacing=10, run_spacing=10))
@@ -480,10 +489,16 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                 size=12.5, color=ft.Colors.ON_SURFACE_VARIANT,
                 text_align=ft.TextAlign.CENTER))
         controles.append(ft.Row(controls=[
-            ft.TextButton("Editar cartão", icon=ft.Icons.EDIT,
+            ft.OutlinedButton(
+                "Ver baralhos e cartões", icon=ft.Icons.STYLE, height=50,
+                on_click=lambda e: ir("baralhos")),
+            ft.OutlinedButton(
+                "Novo cartão", icon=ft.Icons.ADD_CARD, height=50,
+                on_click=lambda e: editor_cartao()),
+            ft.TextButton("Editar cartão", icon=ft.Icons.EDIT, height=48,
                           on_click=lambda e: editor_cartao(cartao)),
             ft.TextButton(
-                "Excluir", icon=ft.Icons.DELETE_OUTLINE,
+                "Excluir", icon=ft.Icons.DELETE_OUTLINE, height=48,
                 on_click=lambda e: comp.confirmar_exclusao(
                     page, "este cartão",
                     lambda: (banco.excluir_flashcard(cartao["id"]),
@@ -491,9 +506,10 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                                            virado=False),
                              redesenhar()))),
             ft.TextButton("Encerrar sessão", icon=ft.Icons.CLOSE,
+                          height=48,
                           on_click=lambda e: ir("baralhos")),
         ], alignment=ft.MainAxisAlignment.CENTER, wrap=True,
-            spacing=6, run_spacing=6))
+            spacing=8, run_spacing=8))
         return controles
 
     def _sessao_concluida():
@@ -508,7 +524,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
         return [
             comp.cartao(ft.Column(controls=[
                 ft.Row(controls=[
-                    comp.selo(ft.Icons.CELEBRATION, tema.VERDE_OK, 52)] ,
+                    comp.selo(ft.Icons.CELEBRATION, tema.VERDE_OK, 52)],
                     alignment=ft.MainAxisAlignment.CENTER),
                 ft.Text("Fila zerada!", size=24,
                         weight=ft.FontWeight.BOLD,
@@ -554,7 +570,8 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER)
 
         return ft.Row(controls=[
-            numero(baralho["novos"], "novos", tema.CORES_MATERIA[5]),
+            numero(baralho["novos"], "novos",
+                   tema.cor_texto(tema.CORES_MATERIA[5], page)),
             numero(baralho["aprendendo"], "aprendendo", tema.VERMELHO),
             numero(baralho["vencidos"], "vencidos", tema.VERDE_OK),
             numero(baralho["total_cartoes"], "total", None),
@@ -623,10 +640,40 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                         baralho_id=baralho["id"],
                         adiantado=not fila_baralho), redesenhar())),
                 ft.OutlinedButton(
-                    "Cartões", icon=ft.Icons.LIST_ALT, height=50,
+                    f"Ver cartões ({total})", icon=ft.Icons.LIST_ALT,
+                    height=50,
                     on_click=lambda e: ir("baralho", baralho["id"])),
             ], wrap=True, spacing=10, run_spacing=10),
         ], spacing=12, tight=True), col={"xs": 12, "md": 6})
+
+    def _item_cartao(cartao):
+        proxima = cartao["proxima_revisao"] or ""
+        detalhe = (
+            f"{cartao['resposta'][:90]}"
+            f"  •  {cartao['estado']}"
+            + (f" · próxima {proxima[8:10]}/{proxima[5:7]}"
+               if len(proxima) >= 10 else "")
+            + f" · {cartao['acertos']} acertos, {cartao['erros']} erros")
+        return comp.item_lista(
+            cartao["pergunta"], detalhe,
+            leading=comp.selo(ft.Icons.STYLE, tema.CORES_MATERIA[1], 42),
+            trailing=ft.Row(controls=[
+                ft.IconButton(
+                    ft.Icons.EDIT, tooltip="Editar cartão",
+                    width=48, height=48,
+                    icon_color=ft.Colors.ON_SURFACE_VARIANT,
+                    on_click=lambda e, c=cartao: editor_cartao(c)),
+                ft.IconButton(
+                    ft.Icons.DELETE_OUTLINE, tooltip="Excluir cartão",
+                    width=48, height=48,
+                    icon_color=ft.Colors.ON_SURFACE_VARIANT,
+                    on_click=lambda e, c=cartao:
+                    comp.confirmar_exclusao(
+                        page, "este cartão",
+                        lambda cid=c["id"]: (
+                            banco.excluir_flashcard(cid), redesenhar()))),
+            ], spacing=0, tight=True),
+            on_click=lambda e, c=cartao: editor_cartao(c))
 
     def _vista_baralhos():
         baralhos = banco.listar_baralhos(
@@ -708,6 +755,17 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                         on_click=lambda e: ir("baralho", -1)),
                 ], wrap=True, spacing=10, run_spacing=10),
             ], spacing=12, tight=True)))
+        todos = banco.listar_flashcards()
+        controles.append(comp.titulo_secao(
+            f"Todos os cartões ({len(todos)})"))
+        if todos:
+            controles.append(comp.lista_itens(
+                [_item_cartao(c) for c in todos]))
+        else:
+            controles.append(comp.estado_vazio(
+                ft.Icons.STYLE_OUTLINED, "Nenhum cartão ainda",
+                "Crie o primeiro cartão com o botão Novo cartão acima.",
+                "Novo cartão", lambda e: editor_cartao()))
         controles.append(comp.cartao(ft.Column(controls=[
             comp.titulo_secao("Ritmo de revisão"),
             seletores.stepper(
@@ -755,25 +813,60 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                        if c["baralho_id"] is None]
             nome = "Cartões sem baralho"
             materia = None
-        busca = estado["busca_cartao"].strip().lower()
-        visiveis = [c for c in cartoes if not busca
-                    or busca in c["pergunta"].lower()
-                    or busca in c["resposta"].lower()]
         campo_busca = comp.campo_texto(
             "Buscar neste baralho", value=estado["busca_cartao"],
-            expand=True)
+            expand=True,
+            hint_text="Digite e a lista filtra sozinha")
         campo_busca.prefix_icon = ft.Icons.SEARCH
+        area_lista = ft.Column(spacing=12, tight=True)
 
-        def ao_buscar(e):
+        def desenhar_lista():
+            busca = estado["busca_cartao"].strip().lower()
+            visiveis = [c for c in cartoes if not busca
+                        or busca in c["pergunta"].lower()
+                        or busca in c["resposta"].lower()]
+            if not visiveis:
+                area_lista.controls = [comp.estado_vazio(
+                    ft.Icons.STYLE_OUTLINED,
+                    "Nenhum cartão aqui" if not busca
+                    else "Nada encontrado",
+                    "Adicione cartões, importe colando frente;verso ou "
+                    "gere com IA a partir de um texto."
+                    if not busca else "Tente outro termo de busca.",
+                    "Novo cartão",
+                    lambda e: editor_cartao(
+                        baralho_id=baralho_id if baralho else None))]
+            else:
+                area_lista.controls = [comp.lista_itens(
+                    [_item_cartao(c) for c in visiveis])]
+
+        def ao_buscar(e=None):
             estado["busca_cartao"] = campo_busca.value or ""
-            redesenhar()
+            desenhar_lista()
+            try:
+                page.update()
+            except Exception:
+                pass
 
+        def ao_digitar(e):
+            # Filtra ao digitar, sem reconstruir a tela (foco fica).
+            anterior = estado.pop("_timer_busca_cartao", None)
+            if anterior is not None:
+                anterior.cancel()
+            timer = threading.Timer(0.3, ao_buscar)
+            timer.daemon = True
+            estado["_timer_busca_cartao"] = timer
+            timer.start()
+
+        campo_busca.on_change = ao_digitar
         campo_busca.on_submit = ao_buscar
+        desenhar_lista()
         fila_baralho = len(banco.fila_do_dia(
             baralho_id=baralho_id if baralho else None)) if baralho else 0
         controles = [
             ft.Row(controls=[
                 ft.IconButton(ft.Icons.ARROW_BACK, tooltip="Baralhos",
+                              width=48, height=48,
                               on_click=lambda e: ir("baralhos")),
                 ft.Column(controls=[
                     ft.Text(nome, size=20, weight=ft.FontWeight.W_600),
@@ -814,57 +907,9 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                     on_click=lambda e: pedir_excluir_baralho(baralho))]
                   if baralho else []),
             ], wrap=True, spacing=10, run_spacing=10),
-            ft.Row(controls=[campo_busca,
-                              comp.botao_primario("Buscar",
-                                                  ft.Icons.SEARCH,
-                                                  ao_buscar)]),
+            ft.Row(controls=[campo_busca]),
+            area_lista,
         ]
-        if not visiveis:
-            controles.append(comp.estado_vazio(
-                ft.Icons.STYLE_OUTLINED,
-                "Nenhum cartão aqui" if not busca else "Nada encontrado",
-                "Adicione cartões, importe colando frente;verso ou "
-                "gere com IA a partir de um texto."
-                if not busca else "Tente outro termo de busca.",
-                "Novo cartão",
-                lambda e: editor_cartao(
-                    baralho_id=baralho_id if baralho else None)))
-            return controles
-        itens = []
-        for cartao in visiveis[:100]:
-            proxima = cartao["proxima_revisao"] or ""
-            detalhe = (
-                f"{cartao['resposta'][:90]}"
-                f"  •  {cartao['estado']}"
-                + (f" · próxima {proxima[8:10]}/{proxima[5:7]}"
-                   if len(proxima) >= 10 else "")
-                + f" · {cartao['acertos']}✓ {cartao['erros']}✗")
-            itens.append(comp.item_lista(
-                cartao["pergunta"], detalhe,
-                leading=comp.selo(ft.Icons.STYLE,
-                                  tema.CORES_MATERIA[1], 38),
-                trailing=ft.Row(controls=[
-                    ft.IconButton(
-                        ft.Icons.EDIT, tooltip="Editar cartão",
-                        icon_color=ft.Colors.ON_SURFACE_VARIANT,
-                        on_click=lambda e, c=cartao: editor_cartao(c)),
-                    ft.IconButton(
-                        ft.Icons.DELETE_OUTLINE, tooltip="Excluir cartão",
-                        icon_color=ft.Colors.ON_SURFACE_VARIANT,
-                        on_click=lambda e, c=cartao:
-                        comp.confirmar_exclusao(
-                            page, "este cartão",
-                            lambda cid=c["id"]: (
-                                banco.excluir_flashcard(cid),
-                                redesenhar()))),
-                ], spacing=0, tight=True),
-                on_click=lambda e, c=cartao: editor_cartao(c)))
-        controles.append(comp.lista_itens(itens))
-        if len(visiveis) > 100:
-            controles.append(ft.Text(
-                f"Mostrando 100 de {len(visiveis)} cartões — "
-                "use a busca para achar os demais.",
-                size=12.5, color=ft.Colors.ON_SURFACE_VARIANT))
         return controles
 
     # ---------------------------------------------------------- montagem
@@ -886,6 +931,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             ],
             selected=["baralhos" if vista in ("baralhos", "baralho")
                       else "revisar"],
+            height=48,
         )
 
         def trocar(e):

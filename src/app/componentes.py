@@ -1,4 +1,4 @@
-"""Componentes base reutilizáveis do LifeHub (fundação da reforma).
+"""Componentes base reutilizáveis do Meu Dia (fundação da reforma).
 
 Todas as telas montam a partir daqui: cartão com borda 1px/raio 12,
 cabeçalho enxuto, estado vazio com ação (e templates), botão primário,
@@ -142,14 +142,22 @@ def notificar_acao(page, mensagem: str, rotulo_acao: str, ao_clicar,
         pass
 
 
+def largura_dialogo(page) -> float:
+    """Largura do diálogo: confortável no tablet, sem cortar no celular."""
+    largura = getattr(page, "width", None) or 560
+    return max(260, min(560, largura - 48))
+
+
 def dialogo(page, titulo: str, conteudo, acoes):
-    """AlertDialog padrão das telas (rolável, largura confortável)."""
+    """AlertDialog padrão das telas (rolável, largura responsiva)."""
     page.show_dialog(
         ft.AlertDialog(
             modal=True,
             scrollable=True,
+            inset_padding=ft.Padding.symmetric(horizontal=16, vertical=24),
             title=ft.Text(titulo, size=20, weight=ft.FontWeight.W_600),
-            content=ft.Container(width=560, content=conteudo),
+            content=ft.Container(width=largura_dialogo(page),
+                                 content=conteudo),
             actions=acoes,
             actions_alignment=ft.MainAxisAlignment.END,
         )
@@ -162,6 +170,17 @@ def rotulo_campo(texto: str) -> ft.Text:
                    color=ft.Colors.ON_SURFACE_VARIANT)
 
 # ----------------------------------------------------------------- peças
+def _cor_sobre(cor_hex: str) -> str:
+    """Preto ou branco, o que tiver mais contraste sobre a cor dada."""
+    try:
+        h = str(cor_hex).lstrip("#")
+        r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    except (ValueError, IndexError):
+        return ft.Colors.WHITE
+    luminancia = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return "#1E1E1E" if luminancia > 0.55 else ft.Colors.WHITE
+
+
 def selo(icone, cor=None, tamanho=42) -> ft.Container:
     """Ícone em quadrado arredondado (cor de matéria/módulo)."""
     return ft.Container(
@@ -171,7 +190,8 @@ def selo(icone, cor=None, tamanho=42) -> ft.Container:
         alignment=ft.Alignment.CENTER,
         content=ft.Icon(
             icone,
-            color=ft.Colors.WHITE if cor else ft.Colors.ON_PRIMARY_CONTAINER,
+            color=_cor_sobre(cor) if cor
+            else ft.Colors.ON_PRIMARY_CONTAINER,
             size=tamanho * 0.52),
     )
 
@@ -296,9 +316,13 @@ def erro_campo(campo: ft.TextField, mensagem: str):
     # visível + limpar ao digitar já resolve sem roubar o foco.
 
 
-def botao_primario(rotulo: str, icone, on_click, expand=False):
+def botao_primario(rotulo: str, icone, on_click, expand=None):
+    # NUNCA passar expand=False: o cliente Flet envolve qualquer
+    # expand não-nulo em Expanded (flex 0), que é inválido dentro de
+    # Row(wrap=True) e vira o bloco cinza gigante (ErrorWidget).
+    kwargs = {"expand": expand} if expand else {}
     return ft.FilledButton(rotulo, icon=icone, on_click=on_click,
-                           height=50, expand=expand)
+                           height=50, **kwargs)
 
 
 # Compatibilidade com o nome antigo usado nas telas.
@@ -309,9 +333,10 @@ def chip_filtro(rotulo: str, selecionado: bool, on_click,
                 cor=None) -> ft.Chip:
     return ft.Chip(
         label=ft.Text(rotulo),
-        leading=pontinho(cor, 9) if cor else None,
+        leading=pontinho(cor, 12) if cor else None,
         selected=selecionado,
         show_checkmark=False,
+        height=48,
         on_click=on_click,
     )
 
@@ -371,18 +396,84 @@ def item_lista(titulo: str, subtitulo: str = "", icone=None, cor=None,
     )
 
 
-def lista_itens(itens) -> ft.Card:
-    """Cartão com itens separados por divisória suave."""
-    controles = []
-    for i, item in enumerate(itens):
-        if i:
-            controles.append(ft.Divider(height=1))
-        controles.append(item)
-    return cartao(ft.Column(controls=controles, spacing=0, tight=True),
-                  padding=6)
+def lista_itens(itens, limite: int = 50) -> ft.Card:
+    """Cartão com itens separados por divisória suave, paginado.
+
+    Listas longas mostram `limite` itens e um botão "Mostrar mais"
+    (nunca despeja centenas de controles de uma vez na tela).
+    """
+    itens = list(itens)
+    coluna = ft.Column(controls=[], spacing=0, tight=True)
+    visiveis = {"quantidade": min(limite, len(itens))}
+
+    def desenhar():
+        controles = []
+        for i, item in enumerate(itens[:visiveis["quantidade"]]):
+            if i:
+                controles.append(ft.Divider(height=1))
+            controles.append(item)
+        restantes = len(itens) - visiveis["quantidade"]
+        if restantes > 0:
+            controles.append(ft.TextButton(
+                f"Mostrar mais ({restantes} restante(s))",
+                icon=ft.Icons.EXPAND_MORE, height=48,
+                on_click=lambda e: (
+                    visiveis.update(
+                        quantidade=min(len(itens),
+                                       visiveis["quantidade"] + limite)),
+                    desenhar(), _atualizar_seguro(coluna))))
+        coluna.controls = controles
+
+    desenhar()
+    return cartao(coluna, padding=6)
+
+
+def caixa(rotulo: str, value: bool = False, on_change=None,
+          scale: float = 1.15) -> ft.Checkbox:
+    """Checkbox com alvo de toque de 48 e rótulo p/ leitor de tela."""
+    return ft.Checkbox(value=value, on_change=on_change, scale=scale,
+                       width=48, height=48, semantics_label=rotulo,
+                       tooltip=rotulo)
+
+
+def seletor_cor(atual: str, ao_escolher, cores=None) -> ft.Row:
+    """Cores grandes (48dp) com nome visível e marca na escolhida.
+
+    ao_escolher(cor) recebe a cor da paleta (valor gravado no banco).
+    """
+    cores = cores or tema.CORES_MATERIA
+    botoes = []
+    for indice, cor in enumerate(cores):
+        nome = (tema.NOMES_CORES[indice]
+                if indice < len(tema.NOMES_CORES) else f"Cor {indice + 1}")
+        escolhida = cor == atual
+        botoes.append(ft.Column(controls=[
+            ft.Container(
+                width=48, height=48, border_radius=24, bgcolor=cor,
+                alignment=ft.Alignment.CENTER, ink=True,
+                tooltip=f"Cor {nome}",
+                border=ft.Border.all(
+                    3 if escolhida else 1,
+                    ft.Colors.ON_SURFACE if escolhida
+                    else ft.Colors.OUTLINE_VARIANT),
+                on_click=lambda e, c=cor: ao_escolher(c),
+                content=ft.Icon(ft.Icons.CHECK, color=_cor_sobre(cor),
+                                size=22) if escolhida else None),
+            ft.Text(nome, size=11,
+                    color=ft.Colors.ON_SURFACE if escolhida
+                    else ft.Colors.ON_SURFACE_VARIANT,
+                    text_align=ft.TextAlign.CENTER),
+        ], spacing=2, tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER))
+    return ft.Row(controls=botoes, wrap=True, spacing=10, run_spacing=8)
 
 
 def tela(controls, spacing=16) -> ft.Column:
-    """Coluna rolável da tela (expand para ocupar a área de conteúdo)."""
+    """Coluna rolável da tela (expand para ocupar a área de conteúdo).
+
+    Filhos diretos nunca levam expand (altura ilimitada no scroll) e
+    as colunas internas são tight — padrão auditado nos testes.
+    """
     return ft.Column(controls=controls, spacing=spacing,
-                     scroll=ft.ScrollMode.AUTO, expand=True)
+                     scroll=ft.ScrollMode.AUTO, expand=True,
+                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH)

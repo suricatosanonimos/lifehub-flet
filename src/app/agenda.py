@@ -185,9 +185,9 @@ def abrir_editor_evento(page, banco, evento=None, atualizar=None,
     acoes = []
     if evento:
         acoes.append(ft.TextButton("Excluir", icon=ft.Icons.DELETE_OUTLINE,
-                                   on_click=pedir_excluir))
+                                   height=48, on_click=pedir_excluir))
     acoes += [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ]
@@ -256,7 +256,8 @@ def _abrir_ics(page, banco, atualizar, servico):
                           height=50, on_click=importar),
     ]
     comp.dialogo(page, "Calendário em arquivo (ICS)", area, [
-        ft.TextButton("Fechar", on_click=lambda e: comp.fechar_dialogo(page)),
+        ft.TextButton("Fechar", height=48,
+                      on_click=lambda e: comp.fechar_dialogo(page)),
     ])
 
 
@@ -412,6 +413,7 @@ def tela_agenda(page, banco, atualizar, servico=None, estado=None,
             cor=tema.CORES_MATERIA[0],
             acoes=[ft.IconButton(
                 ft.Icons.SWAP_VERT, tooltip="Exportar/importar ICS",
+                width=48, height=48,
                 on_click=lambda e: _abrir_ics(page, banco, atualizar,
                                               servico))]),
         ft.Row(controls=[
@@ -424,12 +426,12 @@ def tela_agenda(page, banco, atualizar, servico=None, estado=None,
                     ft.Segment(value="mes", label=ft.Text("Mês"),
                                icon=ft.Icon(ft.Icons.CALENDAR_VIEW_MONTH)),
                 ],
-                selected=[visao],
+                selected=[visao], height=48,
                 on_change=lambda e: (
                     estado.update(visao=list(e.control.selected)[0]),
                     atualizar()),
             ),
-            ft.OutlinedButton("Hoje", height=44,
+            ft.OutlinedButton("Hoje", height=48,
                               on_click=lambda e: ir_para_dia(hoje)),
             comp.botao_primario(
                 "Novo", ft.Icons.ADD,
@@ -438,10 +440,12 @@ def tela_agenda(page, banco, atualizar, servico=None, estado=None,
         ], wrap=True, spacing=10, run_spacing=10),
         ft.Row(controls=[
             ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip="Anterior",
+                          width=48, height=48,
                           on_click=lambda e: deslocar(-1)),
             ft.Text(titulo_periodo, size=18, weight=ft.FontWeight.W_600,
                     expand=True, text_align=ft.TextAlign.CENTER),
             ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip="Próximo",
+                          width=48, height=48,
                           on_click=lambda e: deslocar(1)),
         ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
     ]
@@ -464,7 +468,7 @@ def tela_agenda(page, banco, atualizar, servico=None, estado=None,
                         color=ft.Colors.PRIMARY
                         if dia_semana == hoje else None),
                 ft.TextButton(
-                    "Abrir dia",
+                    "Abrir dia", height=48,
                     on_click=lambda e, d=dia_semana: ir_para_dia(d, "dia")),
             ], vertical_alignment=ft.CrossAxisAlignment.CENTER))
             if not do_dia and not aniv_dia:

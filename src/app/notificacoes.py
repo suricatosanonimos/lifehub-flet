@@ -1,4 +1,4 @@
-"""Notificações do LifeHub: nativas no Android, SnackBar como reserva.
+"""Notificações do Meu Dia: nativas no Android, SnackBar como reserva.
 
 Android empacotado usa a extensão oficial `flet-notifications` 1.1.4
 (sobre flutter_local_notifications), instanciada UMA vez em main.py e
@@ -27,14 +27,25 @@ CHAVE_ATIVAS = "notificacoes_ativas"
 CHAVE_SOM = "notificacoes_som"
 CHAVE_VIBRACAO = "notificacoes_vibracao"
 
-# IDs estáveis por tipo de registro (cancelar sem guardar mapa).
-_BASE_IDS = {"tarefa": 100000, "evento": 200000, "vencimento": 300000,
-             "pomodoro": 400000, "aniversario": 600000, "habito": 700000,
-             "teste": 900001}
+# IDs estáveis e sem colisão entre tipos (cancelar sem guardar mapa).
+# O esquema antigo somava bases de 100 mil: registro de id > 100 mil
+# colidia com o tipo seguinte. Agora o id de 31 bits (limite do
+# Android) é montado por campos: tipo (3 bits) | registro (24 bits,
+# até 16,7 milhões) | ocorrência (4 bits, até 16 por registro — as
+# 12 ocorrências futuras de um recorrente têm ids próprios).
+_TIPOS_ID = {"tarefa": 1, "evento": 2, "vencimento": 3,
+             "aniversario": 4, "habito": 5, "pomodoro": 6, "teste": 7}
+# Id do Pomodoro no esquema antigo: a reconciliação não cancela um
+# fim de foco já agendado por versão anterior do app.
+_ID_POMODORO_LEGADO = 400000
 
 
-def id_notificacao(tipo: str, registro_id: int = 0) -> int:
-    return _BASE_IDS.get(tipo, 500000) + int(registro_id or 0)
+def id_notificacao(tipo: str, registro_id: int = 0,
+                   ocorrencia: int = 0) -> int:
+    tipo_bits = _TIPOS_ID.get(tipo, 0)
+    registro = int(registro_id or 0) & 0xFFFFFF
+    ocorrencia = int(ocorrencia or 0) & 0xF
+    return (tipo_bits << 28) | (registro << 4) | ocorrencia
 
 
 def parse_lembrete(texto: str, agora: datetime | None = None) -> str:
@@ -129,13 +140,24 @@ class ServicoNotificacoes:
             channel=self._canal_id(), silent=not self.som))
 
     # -------------------------------------------------------- ciclo de vida
-    async def inicializar(self):
-        """Cria o canal (com som) e reconcilia agendamentos. Idempotente."""
-        if self._inicializado or not self.nativo:
-            return
+    async def inicializar(self) -> bool:
+        """Cria o canal (com som) e reconcilia agendamentos.
+
+        Idempotente no sucesso; se falhar, NÃO marca como
+        inicializado — a próxima chamada tenta de novo (antes, uma
+        falha na abertura desligava as notificações até reiniciar).
+        """
+        if self._inicializado:
+            return True
+        if not self.nativo:
+            return False
+        try:
+            await self._garantir_canal()
+            await self.reconciliar()
+        except Exception:
+            return False
         self._inicializado = True
-        await self._garantir_canal()
-        await self.reconciliar()
+        return True
 
     async def _garantir_canal(self):
         canal_id = self._canal_id()
@@ -203,8 +225,19 @@ class ServicoNotificacoes:
             return AndroidScheduleMode.EXACT_ALLOW_WHILE_IDLE
         return AndroidScheduleMode.INEXACT_ALLOW_WHILE_IDLE
 
+    @staticmethod
+    def _payload(tipo: str, registro_id: int, ocorrencia: int,
+                 quando: datetime) -> str:
+        """Identidade completa do agendamento. A reconciliação compara
+        o payload pendente com o desejado para não reagendar o que
+        já está certo (o sistema não devolve a data agendada)."""
+        return (f"{tipo}:{registro_id}:{ocorrencia}:"
+                f"{quando.isoformat(timespec='minutes')}")
+
     async def agendar(self, tipo: str, registro_id: int, titulo: str,
-                      quando: datetime, corpo: str = "") -> bool:
+                      quando: datetime, corpo: str = "",
+                      ocorrencia: int = 0, _modo=None,
+                      _opcoes=None) -> bool:
         """Agenda (ou reagenda) um aviso; False se ficou no fallback."""
         if not self.ativas or quando <= datetime.now():
             return False
@@ -213,23 +246,32 @@ class ServicoNotificacoes:
         try:
             await self._garantir_canal()
             await self._servico.schedule(
-                id_notificacao(tipo, registro_id),
+                id_notificacao(tipo, registro_id, ocorrencia),
                 when=quando, title=titulo, body=corpo or None,
-                payload=f"{tipo}:{registro_id}",
-                options=self._opcoes(),
-                schedule_mode=await self._modo_agendamento(),
+                payload=self._payload(tipo, registro_id, ocorrencia,
+                                      quando),
+                options=_opcoes if _opcoes is not None else self._opcoes(),
+                schedule_mode=_modo if _modo is not None
+                else await self._modo_agendamento(),
             )
             return True
         except Exception:
             return False
 
-    async def cancelar(self, tipo: str, registro_id: int = 0):
+    async def cancelar(self, tipo: str, registro_id: int = 0,
+                       ocorrencia: int | None = None):
+        """Cancela uma ocorrência; sem `ocorrencia`, cancela todas as
+        do registro (recorrente tem várias agendadas)."""
         if not self.nativo:
             return
-        try:
-            await self._servico.cancel(id_notificacao(tipo, registro_id))
-        except Exception:
-            pass
+        ocorrencias = [ocorrencia] if ocorrencia is not None \
+            else range(12)  # OCORRENCIAS_LEMBRETE (db.py)
+        for numero in ocorrencias:
+            try:
+                await self._servico.cancel(
+                    id_notificacao(tipo, registro_id, numero))
+            except Exception:
+                pass
 
     async def cancelar_todas(self):
         if not self.nativo:
@@ -252,32 +294,71 @@ class ServicoNotificacoes:
         if self._fallback:
             self._fallback(self.page, titulo)
 
-    async def reconciliar(self):
-        """Banco × pendentes do sistema: agenda o que falta, cancela órfãos."""
+    async def reconciliar(self) -> dict:
+        """Banco × pendentes do sistema, incremental.
+
+        Agenda só o que falta/mudou (payload+titulo iguais ao
+        pendente = mantém, sem reagendar tudo a cada abertura),
+        cancela órfãos e pula registro inválido sem derrubar os
+        demais. Devolve {agendadas, mantidas, canceladas, falhas}.
+        """
+        resumo = {"agendadas": 0, "mantidas": 0,
+                  "canceladas": 0, "falhas": 0}
         if not self.nativo:
-            return
+            return resumo
         if not self.ativas:
             await self.cancelar_todas()
-            return
+            return resumo
         desejadas = {}
         for lembrete in self.banco.lembretes_futuros():
-            desejadas[id_notificacao(lembrete["tipo"], lembrete["id"])] = \
-                lembrete
+            try:
+                quando = datetime.fromisoformat(lembrete["quando"])
+                ocorrencia = int(lembrete.get("ocorrencia") or 0)
+                identificador = id_notificacao(
+                    lembrete["tipo"], lembrete["id"], ocorrencia)
+            except (KeyError, TypeError, ValueError):
+                resumo["falhas"] += 1
+                continue  # registro inválido não derruba os outros
+            desejadas[identificador] = (lembrete, quando, ocorrencia)
         try:
             pendentes = await self._servico.get_pending()
         except Exception:
             pendentes = []
+        pendente_por_id = {}
         for pendente in pendentes:
-            if pendente.id not in desejadas \
-                    and pendente.id != id_notificacao("pomodoro"):
+            pendente_por_id[pendente.id] = pendente
+            if pendente.id not in desejadas and pendente.id not in (
+                    id_notificacao("pomodoro"), _ID_POMODORO_LEGADO):
                 try:
                     await self._servico.cancel(pendente.id)
+                    resumo["canceladas"] += 1
                 except Exception:
-                    pass
-        for lembrete in desejadas.values():
-            await self.agendar(
-                lembrete["tipo"], lembrete["id"], lembrete["titulo"],
-                datetime.fromisoformat(lembrete["quando"]))
+                    resumo["falhas"] += 1
+        # Modo/opções uma vez só (eram 2 consultas + 1 ponte por item).
+        try:
+            modo = await self._modo_agendamento()
+            opcoes = self._opcoes()
+        except Exception:
+            modo = opcoes = None
+        for identificador, (lembrete, quando, ocorrencia) \
+                in desejadas.items():
+            pendente = pendente_por_id.get(identificador)
+            if pendente is not None \
+                    and getattr(pendente, "payload", None) == self._payload(
+                        lembrete["tipo"], lembrete["id"], ocorrencia,
+                        quando) \
+                    and getattr(pendente, "title", None) \
+                    == lembrete["titulo"]:
+                resumo["mantidas"] += 1
+                continue
+            if await self.agendar(
+                    lembrete["tipo"], lembrete["id"], lembrete["titulo"],
+                    quando, ocorrencia=ocorrencia,
+                    _modo=modo, _opcoes=opcoes):
+                resumo["agendadas"] += 1
+            else:
+                resumo["falhas"] += 1
+        return resumo
 
     # ---------------------------------------------- atalhos síncronos (telas)
     def _rodar(self, corrotina):

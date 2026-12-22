@@ -1,7 +1,7 @@
 """Estatísticas simples da semana (Hoje e Vida).
 
 Números derivados do histórico real (tarefas concluídas, sessões de
-foco, revisões SRS, check-ins de hábitos) — sem tabela de XP que
+foco, revisões de cartões, registros de hábitos) — sem pontos que
 dessincroniza. Barras de foco por dia com Container, sem biblioteca
 de gráfico.
 """
@@ -23,7 +23,7 @@ def _numero(icone, cor, valor, rotulo):
         horizontal_alignment=ft.CrossAxisAlignment.CENTER)
 
 
-def cartao_semana(banco, navegar=None) -> ft.Card:
+def cartao_semana(banco, navegar=None, page=None) -> ft.Card:
     """Resumo dos últimos 7 dias + barras de foco/dia."""
     stats = banco.estatisticas_semana()
     maximo = max([d["foco_minutos"] for d in stats["por_dia"]] + [1])
@@ -58,9 +58,11 @@ def cartao_semana(banco, navegar=None) -> ft.Card:
                     stats["tarefas_concluidas"], "tarefas feitas"),
             _numero(ft.Icons.TIMER, tema.VERMELHO,
                     f"{stats['minutos_foco']} min", "de foco"),
-            _numero(ft.Icons.STYLE, tema.CORES_MATERIA[1],
+            _numero(ft.Icons.STYLE,
+                    tema.cor_texto(tema.CORES_MATERIA[1], page),
                     stats["revisoes"], "revisões"),
-            _numero(ft.Icons.REPEAT, tema.CORES_MATERIA[2],
+            _numero(ft.Icons.REPEAT,
+                    tema.cor_texto(tema.CORES_MATERIA[2], page),
                     stats["habitos_checkins"], "hábitos"),
         ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.START),
         ft.Row(controls=barras, spacing=8,

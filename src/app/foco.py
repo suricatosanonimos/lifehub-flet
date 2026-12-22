@@ -15,7 +15,7 @@ para não duplicar.
 
 import threading
 import time
-from datetime import date, datetime
+from datetime import datetime
 
 import flet as ft
 
@@ -50,6 +50,49 @@ def proxima_fase(fase: str, ciclo: int, config: dict) -> tuple:
     if fase == "pausa_longa":
         return "foco", 1
     return "foco", ciclo + 1
+
+
+def salvar_sessao_foco(banco, estado: dict, concluida: bool = False) -> bool:
+    """Grava o foco acumulado da sessão; nunca levanta exceção.
+
+    A tarefa (ou matéria) associada pode ter sido excluída em outra
+    aba durante o foco: sem validar, o INSERT quebrava na chave
+    estrangeira e o fim da fase morria antes do sino/notificação.
+    Aqui a associação morta é descartada e a sessão é salva sem ela.
+    Devolve True se gravou (ou se não havia nada para gravar).
+    """
+    segundos = int(estado.get("foco_na_sessao") or 0)
+    if segundos <= 0:
+        return True
+    tarefa_id = estado.get("tarefa_id")
+    materia_id = estado.get("materia_id")
+    # Valida a associação se o banco expõe a consulta; sem ela, a
+    # tentativa de gravar + fallback abaixo resolve do mesmo jeito.
+    for campo, metodo in (("tarefa_id", "obter_tarefa"),
+                          ("materia_id", "obter_materia")):
+        valor = estado.get(campo)
+        consultar = getattr(banco, metodo, None)
+        if valor and consultar is not None:
+            try:
+                if consultar(valor) is None:
+                    estado[campo] = None
+            except Exception:
+                estado[campo] = None
+    tarefa_id = estado.get("tarefa_id")
+    materia_id = estado.get("materia_id")
+    for tentativa in ((tarefa_id, materia_id), (None, None)):
+        try:
+            banco.registrar_sessao_foco(
+                segundos, tarefa_id=tentativa[0],
+                materia_id=tentativa[1],
+                inicio=estado.get("inicio_sessao") or None,
+                tipo="foco", concluida=concluida)
+        except Exception:
+            continue  # ex.: excluída entre conferir e gravar
+        estado["foco_na_sessao"] = 0
+        estado["inicio_sessao"] = ""
+        return True
+    return False
 
 
 def formatar_relogio(segundos: int) -> str:
@@ -90,15 +133,9 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
         return int(estado["restante"])
 
     def salvar_foco(concluida=False):
-        segundos = int(estado["foco_na_sessao"])
-        if segundos > 0:
-            banco.registrar_sessao_foco(
-                segundos, tarefa_id=estado["tarefa_id"],
-                materia_id=estado["materia_id"],
-                inicio=estado["inicio_sessao"] or None,
-                tipo="foco", concluida=concluida)
-            estado["foco_na_sessao"] = 0
-            estado["inicio_sessao"] = ""
+        # Nunca levanta: tarefa excluída durante o foco não pode
+        # matar pausar/pular/fim de fase (sino e notificação).
+        salvar_sessao_foco(banco, estado, concluida=concluida)
 
     def agendar_aviso():
         if servico:
@@ -123,7 +160,37 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
         except Exception:
             pass
 
-    estado["ao_atualizar"] = redesenhar
+    # Referências vivas do relógio/anel da ÚLTIMA montagem da tela:
+    # o tick atualiza só esses dois controles, sem reconstruir a tela
+    # inteira nem consultar o banco 2x por segundo.
+    def atualizar_relogio():
+        """Tick leve: só relógio + anel, e só se a tela está na página.
+
+        Em outra aba os controles estão fora da página: não atualiza
+        nada (e não consulta o banco). O timer segue pelo deadline e
+        o fim da fase avisa do mesmo jeito.
+        """
+        relogio = estado.get("_relogio")
+        anel = estado.get("_anel")
+        if relogio is None or anel is None:
+            return
+        try:
+            relogio.page  # RuntimeError se fora da página (outra aba)
+        except Exception:
+            return
+        restante = restante_agora()
+        texto = formatar_relogio(restante)
+        if relogio.value == texto:
+            return  # mesmo segundo: nada mudou na tela
+        total = estado.get("_total_fase") or 0
+        relogio.value = texto
+        anel.value = (restante / total) if total else 0
+        try:
+            page.update(relogio, anel)
+        except Exception:
+            pass
+
+    estado["_tick"] = atualizar_relogio
 
     # ---------------------------------------------------------- timer
     def ciclo_timer():
@@ -136,8 +203,8 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
                 if estado["fase"] == "foco" and restante < ultimo:
                     estado["foco_na_sessao"] += ultimo - restante
                 ultimo = restante
-                redesenho = estado.get("ao_atualizar") or redesenhar
-                redesenho()
+                tick = estado.get("_tick") or atualizar_relogio
+                tick()
                 if restante <= 0:
                     break
         finally:
@@ -146,16 +213,25 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
             terminar_fase()
 
     def terminar_fase():
+        # Nenhum passo pode matar os seguintes: salvar a sessão (ex.:
+        # tarefa excluída no meio), sino, notificação e troca de fase
+        # acontecem sempre, cada um protegido.
         fase_que_terminou = estado["fase"]
         estado["rodando"] = False
         estado["deadline"] = None
-        cancelar_aviso()  # app aberto: sino daqui, sem duplicar
-        audio.parar_ruido()
+        for passo in (cancelar_aviso, audio.parar_ruido):
+            try:
+                passo()  # cancelar: app aberto, sino daqui sem duplicar
+            except Exception:
+                pass
         if fase_que_terminou == "foco":
             salvar_foco(concluida=True)
             estado["focos_hoje_sessao"] += 1
         cfg = banco.config_foco()
-        audio.avisar_fim(som=cfg["som"], vibracao=cfg["vibracao"])
+        try:
+            audio.avisar_fim(som=cfg["som"], vibracao=cfg["vibracao"])
+        except Exception:
+            pass
         mensagens = {
             "foco": "Foco concluído! Hora da pausa.",
             "pausa": "Pausa concluída! De volta ao foco.",
@@ -275,7 +351,6 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
         total_fase = duracao_fase(cfg, estado["fase"])
         tarefas = [t for t in banco.listar_tarefas(
             incluir_subtarefas=False) if not t["feita"]]
-        materias = banco.listar_materias()
         foco_hoje = banco.minutos_foco_no_dia()
         meta = cfg["meta_minutos"]
         rotulos_fase = {"foco": "Hora de focar",
@@ -290,6 +365,10 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
         relogio = ft.Text(formatar_relogio(restante), size=54,
                           weight=ft.FontWeight.BOLD,
                           text_align=ft.TextAlign.CENTER)
+        # O tick do timer atualiza só estes dois (ver atualizar_relogio).
+        estado["_relogio"] = relogio
+        estado["_anel"] = anel
+        estado["_total_fase"] = total_fase
         pontos_ciclo = ft.Row(controls=[
             ft.Container(
                 width=12, height=12, border_radius=6,
@@ -315,14 +394,21 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
             [("", "Sem tarefa")] + [(t["id"], t["titulo"])
                                     for t in tarefas],
             estado["tarefa_id"])
-        seletor_materia = seletores.dropdown_materia(
-            banco, estado["materia_id"], rotulo="Matéria (opcional)")
+        try:
+            seletor_materia = seletores.dropdown_materia(
+                banco, estado["materia_id"], rotulo="Matéria (opcional)")
+        except Exception:
+            # Matéria associada excluída/arquivada não quebra a tela.
+            estado["materia_id"] = None
+            seletor_materia = seletores.dropdown_materia(
+                banco, None, rotulo="Matéria (opcional)")
 
         def trocar_tarefa(e):
             salvar_foco()
             estado["tarefa_id"] = seletores.valor_dropdown(seletor_tarefa)
-            tarefa = banco.obter_tarefa(estado["tarefa_id"]) \
-                if estado["tarefa_id"] else None
+            tarefa = next(
+                (t for t in tarefas if t["id"] == estado["tarefa_id"]),
+                None)
             if tarefa and tarefa["materia_id"] \
                     and not estado["materia_id"]:
                 estado["materia_id"] = tarefa["materia_id"]
@@ -336,8 +422,8 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
         seletor_tarefa.on_select = trocar_tarefa
         seletor_materia.on_select = trocar_materia
 
-        tarefa_atual = banco.obter_tarefa(estado["tarefa_id"]) \
-            if estado["tarefa_id"] else None
+        tarefa_atual = next(
+            (t for t in tarefas if t["id"] == estado["tarefa_id"]), None)
         info_tarefa = ""
         if tarefa_atual:
             total_tarefa = (tarefa_atual["tempo_focado_segundos"]

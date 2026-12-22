@@ -91,6 +91,7 @@ def abrir_editor_habito(page, banco, habito=None, atualizar=None,
                 ft.Row(controls=[
                     ft.IconButton(
                         getattr(ft.Icons, nome), tooltip=rotulo,
+                        width=48, height=48,
                         icon_color=estado["cor"]
                         if estado["icone"] == nome
                         else ft.Colors.ON_SURFACE_VARIANT,
@@ -103,14 +104,9 @@ def abrir_editor_habito(page, banco, habito=None, atualizar=None,
             ], spacing=6, tight=True),
             ft.Column(controls=[
                 comp.rotulo_campo("Cor"),
-                ft.Row(controls=[
-                    comp.chip_filtro(
-                        "", estado["cor"] == cor,
-                        lambda e, c=cor: (estado.update(cor=c),
-                                           redesenhar()),
-                        cor=cor)
-                    for cor in tema.CORES_MATERIA
-                ], wrap=True, spacing=6, run_spacing=6),
+                comp.seletor_cor(
+                    estado["cor"],
+                    lambda c: (estado.update(cor=c), redesenhar())),
             ], spacing=6, tight=True),
         ]
 
@@ -161,9 +157,9 @@ def abrir_editor_habito(page, banco, habito=None, atualizar=None,
     acoes = []
     if habito:
         acoes.append(ft.TextButton("Excluir", icon=ft.Icons.DELETE_OUTLINE,
-                                   on_click=pedir_excluir))
+                                   height=48, on_click=pedir_excluir))
     acoes += [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ]
@@ -171,12 +167,14 @@ def abrir_editor_habito(page, banco, habito=None, atualizar=None,
                  area, acoes)
 
 
-def tela_habitos(page, banco, atualizar, servico=None) -> ft.Column:
+def tela_habitos(page, banco, atualizar, servico=None, audio=None,
+                 estado=None) -> ft.Column:
+    estado = estado if estado is not None else {}
     hoje = date.today()
     estados = banco.habitos_com_estado(hoje)
     controles = [
         comp.cabecalho(ft.Icons.REPEAT, "Hábitos",
-                       "Check-in diário, meta semanal e sequência.",
+                       "Registro diário, meta semanal e sequência.",
                        cor=tema.CORES_MATERIA[2]),
         ft.Row(controls=[
             comp.botao_primario(
@@ -196,7 +194,7 @@ def tela_habitos(page, banco, atualizar, servico=None) -> ft.Column:
             return ao_clicar
         controles.append(comp.estado_vazio(
             ft.Icons.REPEAT, "Nenhum hábito ainda",
-            "Pequenos check-ins diários viram sequência. Comece com um "
+            "Pequenos registros diários viram sequência. Comece com um "
             "modelo ou crie o seu.",
             "Criar hábito",
             lambda e: abrir_editor_habito(page, banco, None, atualizar,
@@ -205,9 +203,9 @@ def tela_habitos(page, banco, atualizar, servico=None) -> ft.Column:
                 ("Beber água (8 copos)",
                  modelo("Beber água", 8, "copos", "WATER_DROP",
                         tema.CORES_MATERIA[5])),
-                ("Revisar flashcards",
-                 modelo("Revisar flashcards", 1, "sessão", "SCHOOL",
-                        tema.CORES_MATERIA[1])),
+                ("Revisar cartões de estudo",
+                 modelo("Revisar cartões de estudo", 1, "sessão",
+                        "SCHOOL", tema.CORES_MATERIA[1])),
                 ("Ler 20 páginas",
                  modelo("Ler", 20, "páginas", "MENU_BOOK",
                         tema.CORES_MATERIA[4])),
@@ -217,48 +215,82 @@ def tela_habitos(page, banco, atualizar, servico=None) -> ft.Column:
     for item in estados:
         habito = item["habito"]
         meta = float(habito["meta_valor"] or 1)
-        if habito["frequencia"] == "semanal":
-            progresso = item["total_semana"] / meta if meta else 0
-            texto_meta = (f"Semana: {util.formatar_numero(item['total_semana'])}"
+        semanal = habito["frequencia"] == "semanal"
+        atual = item["total_semana"] if semanal else item["valor_hoje"]
+        progresso = atual / meta if meta else 0
+        if semanal:
+            texto_meta = (f"Semana: {util.formatar_numero(atual)}"
                           f"/{util.formatar_numero(meta)} "
                           f"{habito['meta_unidade']}")
         else:
-            progresso = item["valor_hoje"] / meta if meta else 0
-            texto_meta = (f"Hoje: {util.formatar_numero(item['valor_hoje'])}"
+            texto_meta = (f"Hoje: {util.formatar_numero(atual)}"
                           f"/{util.formatar_numero(meta)} "
                           f"{habito['meta_unidade']} • "
                           f"{item['dias_semana']} dia(s) na semana")
+        meta_batida = atual >= meta
+        celebrando = estado.get("celebrar_id") == habito["id"] \
+            and meta_batida
         historico = banco.historico_habito(habito["id"], 28)
         grade_historico = ft.Row(
             controls=[
                 ft.Container(
                     width=14, height=14, border_radius=4,
-                    bgcolor=habito["cor"] if dia["valor"] > 0
+                    bgcolor=tema.cor_texto(habito["cor"], page)
+                    if dia["valor"] > 0
                     else ft.Colors.SURFACE_CONTAINER_HIGH,
                     tooltip=f"{util.formatar_data(dia['data'])}: "
                             f"{util.formatar_numero(dia['valor'])}")
                 for dia in historico
             ], wrap=True, spacing=4, run_spacing=4)
 
-        def registrar(valor, hid=habito["id"], nome=habito["nome"]):
+        def registrar(valor, hid=habito["id"], nome=habito["nome"],
+                      antes=atual, meta_habito=meta,
+                      valor_hoje=item["valor_hoje"], eh_semanal=semanal):
             if valor <= 0:
                 banco.apagar_registro_habito(hid, hoje)
-            else:
-                banco.registrar_habito(hid, valor, hoje)
+                estado.pop("celebrar_id", None)
+                atualizar()
+                return
+            banco.registrar_habito(hid, valor, hoje)
+            depois = (antes - valor_hoje + valor) if eh_semanal else valor
+            bateu_agora = antes < meta_habito <= depois
+            if bateu_agora:
+                estado["celebrar_id"] = hid
+                if audio is not None:
+                    try:
+                        audio.avisar_fim()
+                    except Exception:
+                        pass
             atualizar()
-            if valor > 0:
+            if bateu_agora:
+                comp.notificar(
+                    page, f"Meta batida: “{nome}”! Parabéns!",
+                    ft.Icons.CELEBRATION)
+            else:
                 comp.notificar(page, f"“{nome}” registrado. Boa!")
 
         def pedir_excluir(e, h=habito):
-            comp.confirmar_exclusao(
-                page, f"o hábito “{h['nome']}”",
-                lambda: (banco.excluir_habito(h["id"]), atualizar(),
-                         comp.notificar(page, "Hábito excluído.",
-                                        ft.Icons.DELETE_OUTLINE)))
+            def excluir():
+                banco.excluir_habito(h["id"])
+                if servico:
+                    servico.cancelar_lembrete("habito", h["id"])
+                atualizar()
+                comp.notificar(page, "Hábito excluído.",
+                               ft.Icons.DELETE_OUTLINE)
+            comp.confirmar_exclusao(page, f"o hábito “{h['nome']}”",
+                                    excluir)
+
+        def arquivar(e, h=habito):
+            banco.atualizar_habito(h["id"], arquivado=True)
+            if servico:
+                servico.cancelar_lembrete("habito", h["id"])
+            atualizar()
+            comp.notificar(page, "Hábito arquivado.",
+                           ft.Icons.ARCHIVE_OUTLINED)
 
         icone = getattr(ft.Icons, habito["icone"] or "REPEAT",
                         ft.Icons.REPEAT)
-        controles.append(comp.cartao(ft.Column(controls=[
+        corpo = [
             ft.Row(controls=[
                 comp.selo(icone, habito["cor"], 42),
                 ft.Column(controls=[
@@ -276,6 +308,7 @@ def tela_habitos(page, banco, atualizar, servico=None) -> ft.Column:
                     vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ft.PopupMenuButton(
                     icon=ft.Icons.MORE_VERT, tooltip="Opções",
+                    width=48, height=48,
                     items=[
                         ft.PopupMenuItem(
                             content=ft.Text("Editar"),
@@ -286,35 +319,58 @@ def tela_habitos(page, banco, atualizar, servico=None) -> ft.Column:
                         ft.PopupMenuItem(
                             content=ft.Text("Arquivar"),
                             icon=ft.Icons.ARCHIVE_OUTLINED,
-                            on_click=lambda e, h=habito: (
-                                banco.atualizar_habito(h["id"],
-                                                       arquivado=True),
-                                atualizar(),
-                                comp.notificar(page, "Hábito arquivado.",
-                                               ft.Icons.ARCHIVE_OUTLINED))),
+                            on_click=arquivar),
                         ft.PopupMenuItem(
                             content=ft.Text("Excluir"),
                             icon=ft.Icons.DELETE_OUTLINE,
                             on_click=pedir_excluir),
                     ]),
             ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            comp.barra_progresso(progresso, cor=habito["cor"]),
+            comp.barra_progresso(
+                progresso,
+                cor=tema.VERDE_OK if meta_batida else habito["cor"]),
+        ]
+        if celebrando or meta_batida:
+            corpo.append(ft.Container(
+                padding=ft.Padding.symmetric(vertical=10, horizontal=14),
+                border_radius=tema.RAIO,
+                bgcolor=ft.Colors.PRIMARY_CONTAINER,
+                animate=ft.Animation(
+                    duration=600, curve=ft.AnimationCurve.EASE_OUT),
+                animate_scale=ft.Animation(
+                    duration=600, curve=ft.AnimationCurve.EASE_OUT),
+                scale=1.02 if celebrando else 1.0,
+                content=ft.Row(controls=[
+                    ft.Icon(ft.Icons.CELEBRATION,
+                            color=ft.Colors.ON_PRIMARY_CONTAINER,
+                            size=24),
+                    ft.Text("Meta batida! Parabéns pelo dia!",
+                            size=15, weight=ft.FontWeight.W_600,
+                            color=ft.Colors.ON_PRIMARY_CONTAINER,
+                            expand=True),
+                ], spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ))
+        corpo += [
             ft.Row(controls=[
                 ft.OutlinedButton(
-                    "Desfazer hoje", icon=ft.Icons.UNDO, height=44,
+                    "Desfazer hoje", icon=ft.Icons.UNDO, height=50,
                     on_click=lambda e, r=registrar: r(0)),
                 ft.OutlinedButton(
-                    "+1", height=44,
+                    "+1", height=50,
                     on_click=lambda e, r=registrar,
                     v=item["valor_hoje"]: r(v + 1)),
                 comp.botao_primario(
-                    "Feito hoje" if not item["feito_hoje"] else "Meta batida",
-                    ft.Icons.CHECK,
+                    "Meta batida" if meta_batida else "Feito hoje",
+                    ft.Icons.CELEBRATION if meta_batida else ft.Icons.CHECK,
                     lambda e, r=registrar, m=meta: r(m)),
             ], wrap=True, spacing=8, run_spacing=8),
-            comp.rotulo_campo("Últimos 28 dias"),
+            comp.rotulo_campo(
+                "Últimos 28 dias (quadrado cheio = dia registrado)"),
             grade_historico,
-        ], spacing=10, tight=True)))
+        ]
+        controles.append(comp.cartao(
+            ft.Column(controls=corpo, spacing=10, tight=True)))
     return comp.tela(controles, spacing=14)
 
 
@@ -445,9 +501,9 @@ def abrir_editor_objetivo(page, banco, objetivo=None, atualizar=None):
     acoes = []
     if objetivo:
         acoes.append(ft.TextButton("Excluir", icon=ft.Icons.DELETE_OUTLINE,
-                                   on_click=pedir_excluir))
+                                   height=48, on_click=pedir_excluir))
     acoes += [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ]
@@ -480,7 +536,7 @@ def _abrir_registrar_progresso(page, banco, objetivo, atualizar):
                      campo,
                  ], spacing=12, tight=True), [
                      ft.TextButton(
-                         "Cancelar",
+                         "Cancelar", height=48,
                          on_click=lambda e: comp.fechar_dialogo(page)),
                      comp.botao_primario("Registrar", ft.Icons.CHECK,
                                          salvar),
@@ -526,7 +582,7 @@ def _abrir_revisao_objetivo(page, banco, objetivo, atualizar):
 
     desenhar()
     comp.dialogo(page, f"Revisar: {objetivo['titulo']}", area, [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar revisão", ft.Icons.RATE_REVIEW, salvar),
     ])
@@ -624,14 +680,15 @@ def tela_objetivos(page, banco, atualizar, navegar=None) -> ft.Column:
                         page, f"o marco “{titulo}”",
                         lambda: (banco.excluir_marco(mid), atualizar()))
                 linhas_marcos.append(ft.Row(controls=[
-                    ft.Checkbox(value=bool(marco["concluido"]),
-                                on_change=alternar_marco),
+                    comp.caixa(f"Concluir marco {marco['titulo']}",
+                               bool(marco["concluido"]), alternar_marco),
                     ft.Text(marco["titulo"], size=14, expand=True,
                             style=ft.TextStyle(
                                 decoration=(
                                     ft.TextDecoration.LINE_THROUGH
                                     if marco["concluido"] else None))),
-                    ft.IconButton(ft.Icons.DELETE_OUTLINE, icon_size=18,
+                    ft.IconButton(ft.Icons.DELETE_OUTLINE, icon_size=20,
+                                  width=48, height=48,
                                   tooltip="Excluir marco",
                                   icon_color=ft.Colors.ON_SURFACE_VARIANT,
                                   on_click=excluir_marco),
@@ -666,10 +723,13 @@ def tela_objetivos(page, banco, atualizar, navegar=None) -> ft.Column:
                         ft.Text("  •  ".join(detalhes), size=12.5,
                                 color=ft.Colors.ON_SURFACE_VARIANT),
                     ], spacing=2, expand=True, tight=True),
-                    ft.Checkbox(value=bool(objetivo["concluido"]),
-                                on_change=alternar_objetivo, scale=1.2),
+                    comp.caixa(
+                        f"Concluir objetivo {objetivo['titulo']}",
+                        bool(objetivo["concluido"]), alternar_objetivo,
+                        scale=1.2),
                     ft.PopupMenuButton(
                         icon=ft.Icons.MORE_VERT, tooltip="Opções",
+                        width=48, height=48,
                         items=[
                             ft.PopupMenuItem(
                                 content=ft.Text("Editar"),
@@ -700,6 +760,7 @@ def tela_objetivos(page, banco, atualizar, navegar=None) -> ft.Column:
                     campo_marco,
                     ft.IconButton(ft.Icons.ADD_CIRCLE,
                                   tooltip="Adicionar marco",
+                                  width=48, height=48,
                                   icon_color=ft.Colors.PRIMARY,
                                   on_click=adicionar_marco),
                 ], spacing=4,
@@ -715,17 +776,17 @@ def tela_objetivos(page, banco, atualizar, navegar=None) -> ft.Column:
                 ft.Row(controls=[
                     ft.OutlinedButton(
                         "Registrar progresso", icon=ft.Icons.TRENDING_UP,
-                        height=46,
+                        height=50,
                         on_click=lambda e, o=objetivo:
                         _abrir_registrar_progresso(page, banco, o,
                                                    atualizar)),
                     ft.OutlinedButton(
-                        "Revisar", icon=ft.Icons.RATE_REVIEW, height=46,
+                        "Revisar", icon=ft.Icons.RATE_REVIEW, height=50,
                         on_click=lambda e, o=objetivo:
                         _abrir_revisao_objetivo(page, banco, o, atualizar)),
                     *([ft.OutlinedButton(
                         "Guardar dinheiro", icon=ft.Icons.SAVINGS,
-                        height=46,
+                        height=50,
                         on_click=lambda e: navegar("financas"))]
                       if objetivo["unidade"] == "R$" and navegar else []),
                 ], wrap=True, spacing=8, run_spacing=8),
@@ -750,6 +811,9 @@ def abrir_editor_conta(page, banco, conta=None, atualizar=None):
                                   autofocus=not conta)
     campo_saldo = comp.campo_texto(
         "Saldo inicial (R$)", keyboard_type=ft.KeyboardType.NUMBER,
+        helper=ft.Text(
+            "Quanto já tinha na conta antes dos lançamentos "
+            "(pode ser 0 ou negativo).", size=12),
         value=util.formatar_numero(
             conta["saldo_inicial_centavos"] / 100) if conta else "0")
     area = ft.Column(spacing=14, tight=True)
@@ -772,14 +836,9 @@ def abrir_editor_conta(page, banco, conta=None, atualizar=None):
             ], spacing=6, tight=True),
             ft.Column(controls=[
                 comp.rotulo_campo("Cor"),
-                ft.Row(controls=[
-                    comp.chip_filtro(
-                        "", estado["cor"] == cor,
-                        lambda e, c=cor: (estado.update(cor=c),
-                                           redesenhar()),
-                        cor=cor)
-                    for cor in tema.CORES_MATERIA
-                ], wrap=True, spacing=6, run_spacing=6),
+                comp.seletor_cor(
+                    estado["cor"],
+                    lambda c: (estado.update(cor=c), redesenhar())),
             ], spacing=6, tight=True),
         ]
 
@@ -818,9 +877,9 @@ def abrir_editor_conta(page, banco, conta=None, atualizar=None):
     acoes = []
     if conta:
         acoes.append(ft.TextButton("Excluir", icon=ft.Icons.DELETE_OUTLINE,
-                                   on_click=pedir_excluir))
+                                   height=48, on_click=pedir_excluir))
     acoes += [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ]
@@ -905,7 +964,17 @@ def abrir_editor_transacao(page, banco, transacao=None, atualizar=None,
                     "Data do lançamento")),
             ft.Row(controls=[campo_conta], spacing=10),
         ]
+        if not contas:
+            controles.append(ft.Text(
+                "Nenhuma conta cadastrada: o lançamento fica sem conta. "
+                "Cadastre uma conta em Finanças para acompanhar o saldo.",
+                size=13, color=ft.Colors.ON_SURFACE_VARIANT))
         if estado["tipo"] == "transferencia":
+            if len(contas) < 2:
+                controles.append(ft.Text(
+                    "Transferência precisa de duas contas (origem e "
+                    "destino). Cadastre outra conta antes.",
+                    size=13, color=tema.VERMELHO))
             controles.append(ft.Row(controls=[campo_destino], spacing=10))
         controles.append(ft.Row(controls=[campo_objetivo], spacing=10))
         area.controls = controles
@@ -970,9 +1039,9 @@ def abrir_editor_transacao(page, banco, transacao=None, atualizar=None,
     acoes = []
     if transacao:
         acoes.append(ft.TextButton("Excluir", icon=ft.Icons.DELETE_OUTLINE,
-                                   on_click=pedir_excluir))
+                                   height=48, on_click=pedir_excluir))
     acoes += [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ]
@@ -1008,7 +1077,7 @@ def _abrir_orcamento(page, banco, atualizar, categoria_padrao: str = ""):
                  ft.Column(controls=[campo_categoria, campo_limite],
                            spacing=12, tight=True), [
                      ft.TextButton(
-                         "Cancelar",
+                         "Cancelar", height=48,
                          on_click=lambda e: comp.fechar_dialogo(page)),
                      comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
                  ])
@@ -1053,17 +1122,38 @@ def tela_financas(page, banco, atualizar, estado=None,
         ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             col={"xs": 12, "sm": 6, "lg": 3}, padding=14)
 
+    def abrir_transferencia():
+        if len(contas) < 2:
+            comp.dialogo(
+                page, "Transferência precisa de duas contas",
+                ft.Text("Cadastre pelo menos duas contas (ex.: conta "
+                        "corrente e poupança) para transferir entre "
+                        "elas."),
+                [ft.TextButton(
+                    "Cancelar", height=48,
+                    on_click=lambda e: comp.fechar_dialogo(page)),
+                 comp.botao_primario(
+                     "Nova conta", ft.Icons.ADD,
+                     lambda e: (comp.fechar_dialogo(page),
+                                abrir_editor_conta(page, banco, None,
+                                                   atualizar)))])
+            return
+        abrir_editor_transacao(page, banco, None, atualizar,
+                               "transferencia")
+
     controles = [
         comp.cabecalho(ft.Icons.ACCOUNT_BALANCE_WALLET, "Finanças",
                        "Contas, entradas, saídas e orçamento do mês.",
                        cor=tema.CORES_MATERIA[7]),
         ft.Row(controls=[
             ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip="Mês anterior",
+                          width=48, height=48,
                           on_click=lambda e: mudar_mes(-1)),
             ft.Text(f"{util.MESES[mes_num - 1].capitalize()} de {ano_mes}",
                     size=18, weight=ft.FontWeight.W_600, expand=True,
                     text_align=ft.TextAlign.CENTER),
             ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip="Próximo mês",
+                          width=48, height=48,
                           on_click=lambda e: mudar_mes(1)),
         ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ft.ResponsiveRow(controls=[
@@ -1079,17 +1169,20 @@ def tela_financas(page, banco, atualizar, estado=None,
         ], spacing=12, run_spacing=12),
         ft.Row(controls=[
             comp.botao_primario(
-                "Despesa", ft.Icons.ARROW_DOWNWARD,
-                lambda e: abrir_editor_transacao(page, banco, None,
-                                                 atualizar, "despesa")),
+                "Nova conta", ft.Icons.ACCOUNT_BALANCE_WALLET,
+                lambda e: abrir_editor_conta(page, banco, None,
+                                             atualizar)),
             ft.OutlinedButton(
                 "Receita", icon=ft.Icons.ARROW_UPWARD, height=50,
                 on_click=lambda e: abrir_editor_transacao(
                     page, banco, None, atualizar, "receita")),
             ft.OutlinedButton(
-                "Transferir", icon=ft.Icons.SWAP_HORIZ, height=50,
+                "Despesa", icon=ft.Icons.ARROW_DOWNWARD, height=50,
                 on_click=lambda e: abrir_editor_transacao(
-                    page, banco, None, atualizar, "transferencia")),
+                    page, banco, None, atualizar, "despesa")),
+            ft.OutlinedButton(
+                "Transferência", icon=ft.Icons.SWAP_HORIZ, height=50,
+                on_click=lambda e: abrir_transferencia()),
         ], wrap=True, spacing=10, run_spacing=10),
     ]
 
@@ -1115,20 +1208,25 @@ def tela_financas(page, banco, atualizar, estado=None,
             itens.append(comp.item_lista(
                 conta["nome"],
                 f"{dict(TIPOS_CONTA).get(conta['tipo'], conta['tipo'])} • "
-                f"saldo {util.formatar_moeda_centavos(saldo)}",
+                f"saldo inicial "
+                f"{util.formatar_moeda_centavos(conta['saldo_inicial_centavos'])}",
                 icone=ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED,
                 cor=conta["cor"],
-                trailing=ft.Text(util.formatar_moeda_centavos(saldo),
-                                 size=15, weight=ft.FontWeight.W_600,
-                                 color=tema.VERMELHO if saldo < 0 else None),
+                trailing=ft.Row(controls=[
+                    ft.Text(util.formatar_moeda_centavos(saldo),
+                            size=15, weight=ft.FontWeight.W_600,
+                            color=tema.VERMELHO if saldo < 0 else None),
+                    ft.IconButton(
+                        ft.Icons.EDIT, tooltip="Editar conta",
+                        width=48, height=48,
+                        icon_color=ft.Colors.ON_SURFACE_VARIANT,
+                        on_click=lambda e, c=conta: abrir_editor_conta(
+                            page, banco, c, atualizar)),
+                ], spacing=0, tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 on_click=lambda e, c=conta: abrir_editor_conta(
                     page, banco, c, atualizar)))
         controles.append(comp.lista_itens(itens))
-        controles.append(ft.Row(controls=[
-            ft.TextButton("Nova conta", icon=ft.Icons.ADD,
-                          on_click=lambda e: abrir_editor_conta(
-                              page, banco, None, atualizar)),
-        ]))
 
     # Quanto juntou / falta para objetivo de compra
     if objetivos_compra:
@@ -1151,7 +1249,7 @@ def tela_financas(page, banco, atualizar, estado=None,
                             color=ft.Colors.ON_SURFACE_VARIANT),
                     ], spacing=1, expand=True, tight=True),
                     ft.TextButton(
-                        "Guardar", icon=ft.Icons.ADD,
+                        "Guardar", icon=ft.Icons.ADD, height=48,
                         on_click=lambda e, oid=objetivo["id"]:
                         abrir_editor_transacao(page, banco, None, atualizar,
                                                "receita", oid)),
@@ -1166,7 +1264,7 @@ def tela_financas(page, banco, atualizar, estado=None,
     controles.append(ft.Row(controls=[
         ft.Text("ORÇAMENTO DO MÊS", size=13, weight=ft.FontWeight.BOLD,
                 color=ft.Colors.ON_SURFACE_VARIANT, expand=True),
-        ft.TextButton("Definir orçamento", icon=ft.Icons.ADD,
+        ft.TextButton("Definir orçamento", icon=ft.Icons.ADD, height=48,
                       on_click=lambda e: _abrir_orcamento(
                           page, banco, atualizar)),
     ], vertical_alignment=ft.CrossAxisAlignment.CENTER))
@@ -1192,7 +1290,8 @@ def tela_financas(page, banco, atualizar, estado=None,
                         color=tema.VERMELHO if estourou
                         else ft.Colors.ON_SURFACE_VARIANT),
                 ft.IconButton(
-                    ft.Icons.DELETE_OUTLINE, icon_size=18,
+                    ft.Icons.DELETE_OUTLINE, icon_size=20,
+                    width=48, height=48,
                     tooltip="Excluir orçamento",
                     icon_color=ft.Colors.ON_SURFACE_VARIANT,
                     on_click=lambda e, oid=orcamento["id"],
@@ -1213,7 +1312,8 @@ def tela_financas(page, banco, atualizar, estado=None,
             ft.Text(categoria, size=14.5, expand=True),
             ft.Text(util.formatar_moeda_centavos(gasto), size=13,
                     color=ft.Colors.ON_SURFACE_VARIANT),
-            ft.TextButton("Orçar", on_click=lambda e, c=categoria:
+            ft.TextButton("Orçar", height=48,
+                          on_click=lambda e, c=categoria:
                           _abrir_orcamento(page, banco, atualizar, c)),
         ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
     if linhas_orcamento:
@@ -1231,8 +1331,11 @@ def tela_financas(page, banco, atualizar, estado=None,
     icones_tipo = {"receita": (ft.Icons.ARROW_UPWARD, tema.VERDE_OK, "+"),
                    "despesa": (ft.Icons.ARROW_DOWNWARD, tema.VERMELHO, "−"),
                    "transferencia": (ft.Icons.SWAP_HORIZ,
-                                     tema.CORES_MATERIA[0], "")}
-    for transacao in transacoes:
+                                     tema.cor_texto(
+                                         tema.CORES_MATERIA[0], page),
+                                     "")}
+    estado.setdefault("limite_lancamentos", 50)
+    for transacao in transacoes[:estado["limite_lancamentos"]]:
         icone, cor, sinal = icones_tipo[transacao["tipo"]]
         detalhes = [transacao["categoria"],
                     util.formatar_data(transacao["data"])]
@@ -1241,6 +1344,13 @@ def tela_financas(page, banco, atualizar, estado=None,
         if transacao["tipo"] == "transferencia" and \
                 transacao["conta_destino_id"] in nome_contas:
             detalhes.append(f"→ {nome_contas[transacao['conta_destino_id']]}")
+        def pedir_excluir_lancamento(e, t=transacao):
+            comp.confirmar_exclusao(
+                page, "este lançamento",
+                lambda: (banco.excluir_transacao(t["id"]), atualizar(),
+                         comp.notificar(page, "Lançamento excluído.",
+                                        ft.Icons.DELETE_OUTLINE)))
+
         controles.append(comp.cartao(ft.Row(controls=[
             comp.selo(icone, cor, 42),
             ft.Column(controls=[
@@ -1251,10 +1361,30 @@ def tela_financas(page, banco, atualizar, estado=None,
             ], spacing=1, expand=True, tight=True),
             ft.Text(f"{sinal} {util.formatar_moeda_centavos(transacao['valor_centavos'])}",
                     size=15, weight=ft.FontWeight.W_600, color=cor),
-        ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.IconButton(
+                ft.Icons.EDIT, tooltip="Editar lançamento",
+                width=48, height=48,
+                icon_color=ft.Colors.ON_SURFACE_VARIANT,
+                on_click=lambda e, t=transacao: abrir_editor_transacao(
+                    page, banco, t, atualizar)),
+            ft.IconButton(
+                ft.Icons.DELETE_OUTLINE, tooltip="Excluir lançamento",
+                width=48, height=48,
+                icon_color=ft.Colors.ON_SURFACE_VARIANT,
+                on_click=pedir_excluir_lancamento),
+        ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=12,
             on_click=lambda e, t=transacao: abrir_editor_transacao(
                 page, banco, t, atualizar)))
+    if len(transacoes) > estado["limite_lancamentos"]:
+        restantes = len(transacoes) - estado["limite_lancamentos"]
+        controles.append(ft.TextButton(
+            f"Mostrar mais lançamentos ({restantes} restante(s))",
+            icon=ft.Icons.EXPAND_MORE, height=48,
+            on_click=lambda e: (
+                estado.update(
+                    limite_lancamentos=estado["limite_lancamentos"] + 50),
+                atualizar())))
     return comp.tela(controles, spacing=14)
 
 
@@ -1291,6 +1421,7 @@ def _abrir_registro_humor(page, banco, dia: date, atualizar):
                 ft.Column(controls=[
                     ft.IconButton(
                         getattr(ft.Icons, icone), tooltip=rotulo,
+                        width=48, height=48,
                         icon_size=34, icon_color=cor,
                         bgcolor=ft.Colors.SURFACE_CONTAINER_HIGH
                         if estado["nota"] == nota else None,
@@ -1332,7 +1463,7 @@ def _abrir_registro_humor(page, banco, dia: date, atualizar):
         acoes.append(ft.TextButton("Excluir", icon=ft.Icons.DELETE_OUTLINE,
                                    on_click=excluir))
     acoes += [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ]
@@ -1406,11 +1537,13 @@ def tela_humor(page, banco, atualizar, estado=None) -> ft.Column:
         ]),
         ft.Row(controls=[
             ft.IconButton(ft.Icons.CHEVRON_LEFT, tooltip="Mês anterior",
+                          width=48, height=48,
                           on_click=lambda e: mudar_mes(-1)),
             ft.Text(f"{util.MESES[mes - 1].capitalize()} de {ano}",
                     size=18, weight=ft.FontWeight.W_600, expand=True,
                     text_align=ft.TextAlign.CENTER),
             ft.IconButton(ft.Icons.CHEVRON_RIGHT, tooltip="Próximo mês",
+                          width=48, height=48,
                           on_click=lambda e: mudar_mes(1)),
         ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
         comp.cartao(ft.Column(controls=grade, spacing=8, tight=True)),
@@ -1532,20 +1665,25 @@ def abrir_editor_aniversario(page, banco, aniversario=None, atualizar=None,
         comp.notificar(page, "Aniversário salvo.")
 
     def pedir_excluir(e):
+        def excluir():
+            banco.excluir_aniversario(aniversario["id"])
+            if servico:
+                servico.cancelar_lembrete("aniversario",
+                                          aniversario["id"])
+            comp.fechar_dialogo(page)
+            atualizar()
+            comp.notificar(page, "Aniversário excluído.",
+                           ft.Icons.DELETE_OUTLINE)
         comp.confirmar_exclusao(
-            page, f"o aniversário de “{aniversario['nome']}”",
-            lambda: (banco.excluir_aniversario(aniversario["id"]),
-                     comp.fechar_dialogo(page), atualizar(),
-                     comp.notificar(page, "Aniversário excluído.",
-                                    ft.Icons.DELETE_OUTLINE)))
+            page, f"o aniversário de “{aniversario['nome']}”", excluir)
 
     desenhar()
     acoes = []
     if aniversario:
         acoes.append(ft.TextButton("Excluir", icon=ft.Icons.DELETE_OUTLINE,
-                                   on_click=pedir_excluir))
+                                   height=48, on_click=pedir_excluir))
     acoes += [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ]
@@ -1583,7 +1721,8 @@ def tela_aniversarios(page, banco, atualizar, servico=None) -> ft.Column:
         elif faltam == 1:
             contagem, cor = "Amanhã", tema.ACENTO
         else:
-            contagem, cor = f"em {faltam} dias", tema.CORES_MATERIA[1]
+            contagem, cor = (f"em {faltam} dias",
+                         tema.cor_texto(tema.CORES_MATERIA[1], page))
         detalhes = [util.formatar_data(quando, com_ano=True, longo=True)]
         if aniversario["ano"]:
             detalhes.append(f"faz {quando.year - aniversario['ano']} anos")
@@ -1710,20 +1849,24 @@ def abrir_editor_vencimento(page, banco, vencimento=None, atualizar=None,
         comp.notificar(page, "Vencimento salvo.")
 
     def pedir_excluir(e):
+        def excluir():
+            banco.excluir_vencimento(vencimento["id"])
+            if servico:
+                servico.cancelar_lembrete("vencimento", vencimento["id"])
+            comp.fechar_dialogo(page)
+            atualizar()
+            comp.notificar(page, "Vencimento excluído.",
+                           ft.Icons.DELETE_OUTLINE)
         comp.confirmar_exclusao(
-            page, f"o vencimento “{vencimento['titulo']}”",
-            lambda: (banco.excluir_vencimento(vencimento["id"]),
-                     comp.fechar_dialogo(page), atualizar(),
-                     comp.notificar(page, "Vencimento excluído.",
-                                    ft.Icons.DELETE_OUTLINE)))
+            page, f"o vencimento “{vencimento['titulo']}”", excluir)
 
     desenhar()
     acoes = []
     if vencimento:
         acoes.append(ft.TextButton("Excluir", icon=ft.Icons.DELETE_OUTLINE,
-                                   on_click=pedir_excluir))
+                                   height=48, on_click=pedir_excluir))
     acoes += [
-        ft.TextButton("Cancelar",
+        ft.TextButton("Cancelar", height=48,
                       on_click=lambda e: comp.fechar_dialogo(page)),
         comp.botao_primario("Salvar", ft.Icons.SAVE, salvar),
     ]
@@ -1778,7 +1921,7 @@ def tela_vencimentos(page, banco, atualizar, servico=None) -> ft.Column:
             faltam = (vence - hoje).days
             cor = (tema.VERMELHO if faltam < 0
                    else tema.ACENTO if faltam <= 7
-                   else tema.CORES_MATERIA[2])
+                   else tema.cor_texto(tema.CORES_MATERIA[2], page))
             detalhes = [rotulos.get(vencimento["tipo"], "Item"),
                         util.formatar_data(vence, com_ano=True)]
             if vencimento["descricao"]:
@@ -1797,17 +1940,22 @@ def tela_vencimentos(page, banco, atualizar, servico=None) -> ft.Column:
 
             def arquivar(e, vid=vencimento["id"]):
                 banco.atualizar_vencimento(vid, arquivado=True)
+                if servico:
+                    servico.cancelar_lembrete("vencimento", vid)
                 atualizar()
                 comp.notificar(page, "Vencimento arquivado.",
                                ft.Icons.ARCHIVE_OUTLINED)
 
             def pedir_excluir(e, v=vencimento):
+                def excluir():
+                    banco.excluir_vencimento(v["id"])
+                    if servico:
+                        servico.cancelar_lembrete("vencimento", v["id"])
+                    atualizar()
+                    comp.notificar(page, "Vencimento excluído.",
+                                   ft.Icons.DELETE_OUTLINE)
                 comp.confirmar_exclusao(
-                    page, f"o vencimento “{v['titulo']}”",
-                    lambda: (banco.excluir_vencimento(v["id"]),
-                             atualizar(),
-                             comp.notificar(page, "Vencimento excluído.",
-                                            ft.Icons.DELETE_OUTLINE)))
+                    page, f"o vencimento “{v['titulo']}”", excluir)
 
             controles.append(comp.cartao(ft.Column(controls=[
                 ft.Row(controls=[
@@ -1825,6 +1973,7 @@ def tela_vencimentos(page, banco, atualizar, servico=None) -> ft.Column:
                             weight=ft.FontWeight.BOLD, color=cor),
                     ft.PopupMenuButton(
                         icon=ft.Icons.MORE_VERT, tooltip="Opções",
+                        width=48, height=48,
                         items=[
                             ft.PopupMenuItem(
                                 content=ft.Text("Editar"),
@@ -1845,7 +1994,7 @@ def tela_vencimentos(page, banco, atualizar, servico=None) -> ft.Column:
                     vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ft.Row(controls=[
                     ft.OutlinedButton("Renovar", icon=ft.Icons.AUTORENEW,
-                                      height=44, on_click=renovar),
+                                      height=50, on_click=renovar),
                 ], wrap=True, spacing=8, run_spacing=8),
             ], spacing=10, tight=True)))
     return comp.tela(controles, spacing=14)

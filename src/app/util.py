@@ -5,6 +5,7 @@ não acumular erro de float; valores digitados passam por parse_valor,
 que aceita "1.234,56", "1234,56", "1234.56" e "R$ 50".
 """
 
+import math
 import re
 from datetime import date, datetime, timedelta
 
@@ -52,18 +53,29 @@ def formatar_numero(valor) -> str:
 
 
 def parse_valor(texto) -> float:
-    """Texto digitado -> float. ValueError com mensagem amigável."""
+    """Texto digitado -> float. ValueError com mensagem amigável.
+
+    Rejeita nan/inf (digitados ou numéricos): float() aceita "nan",
+    "inf" e "1e999", e um valor não finito gravado quebra somas,
+    formatação e comparações depois.
+    """
+    if isinstance(texto, bool):
+        raise ValueError("Valor inválido. Ex.: 1.234,56")
     if isinstance(texto, (int, float)):
-        return float(texto)
-    limpo = re.sub(r"[R$\s]", "", str(texto or ""))
-    if not limpo:
-        raise ValueError("Informe um valor.")
-    if "," in limpo:  # 1.234,56 ou 1234,56
-        limpo = limpo.replace(".", "").replace(",", ".")
-    try:
-        return float(limpo)
-    except ValueError:
-        raise ValueError("Valor inválido. Ex.: 1.234,56") from None
+        valor = float(texto)
+    else:
+        limpo = re.sub(r"[R$\s]", "", str(texto or ""))
+        if not limpo:
+            raise ValueError("Informe um valor.")
+        if "," in limpo:  # 1.234,56 ou 1234,56
+            limpo = limpo.replace(".", "").replace(",", ".")
+        try:
+            valor = float(limpo)
+        except ValueError:
+            raise ValueError("Valor inválido. Ex.: 1.234,56") from None
+    if not math.isfinite(valor):
+        raise ValueError("Valor inválido. Ex.: 1.234,56")
+    return valor
 
 
 # ------------------------------------------------------------------- datas

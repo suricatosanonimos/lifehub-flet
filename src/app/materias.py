@@ -9,14 +9,14 @@ e foco em todo o app.
 import flet as ft
 
 from app import componentes as comp
-from app import tema, util
+from app import seletores, tema, util
 from app.templates import MATERIAS_MODELO, aplicar_materia_modelo
 
 _TIPOS = [("estudo", "Matéria"), ("idioma", "Idioma"), ("outro", "Outro")]
 
 
 def tela_materias(page, banco, atualizar, navegar=None, estado=None,
-                  estado_app=None) -> ft.Column:
+                  estado_app=None, servico=None) -> ft.Column:
     estado = estado if estado is not None else {}
     estado.setdefault("detalhe_id", None)
     area = ft.Column(spacing=14, tight=True)
@@ -33,24 +33,20 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
         campo_nome = comp.campo_texto(
             "Nome da matéria ou idioma",
             value=materia["nome"] if materia else "", autofocus=True)
-        tipo = ft.Dropdown(
-            label="Tipo", value=materia["tipo"] if materia else "estudo",
-            border_radius=comp.RAIO, filled=True, expand=True,
-            options=[ft.DropdownOption(key=chave, text=rotulo)
-                     for chave, rotulo in _TIPOS])
+        tipo = seletores.dropdown(
+            "Tipo", _TIPOS, materia["tipo"] if materia else "estudo")
         cor = {"valor": materia["cor"] if materia
                else tema.CORES_MATERIA[0]}
-        linha_cores = ft.Row(spacing=6, wrap=True, run_spacing=6)
+        area_cores = ft.Column(spacing=6, tight=True)
 
         def desenhar_cores():
-            linha_cores.controls = [
-                comp.chip_filtro(
-                    "", cor["valor"] == c,
-                    lambda e, escolhida=c: (cor.update(valor=escolhida),
-                                            desenhar_cores(),
-                                            page.update()),
-                    cor=c)
-                for c in tema.CORES_MATERIA]
+            area_cores.controls = [
+                comp.rotulo_campo("Cor fixa em todo o app"),
+                comp.seletor_cor(
+                    cor["valor"],
+                    lambda c: (cor.update(valor=c), desenhar_cores(),
+                               page.update())),
+            ]
 
         desenhar_cores()
 
@@ -74,10 +70,9 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
         comp.dialogo(
             page, "Editar matéria" if materia else "Nova matéria",
             ft.Column(controls=[
-                campo_nome, ft.Row(controls=[tipo]),
-                comp.rotulo_campo("Cor fixa em todo o app"), linha_cores,
+                campo_nome, ft.Row(controls=[tipo]), area_cores,
             ], spacing=12, tight=True),
-            [ft.TextButton("Cancelar",
+            [ft.TextButton("Cancelar", height=48,
                            on_click=lambda e: comp.fechar_dialogo(page)),
              comp.botao_primario("Salvar", ft.Icons.SAVE, salvar)])
 
@@ -175,7 +170,7 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
                     m["nome"], "Arquivada",
                     leading=comp.pontinho(m["cor"], 16),
                     trailing=ft.TextButton(
-                        "Desarquivar",
+                        "Desarquivar", height=48,
                         on_click=lambda e, mid=m["id"]: (
                             banco.atualizar_materia(mid, arquivada=False),
                             redesenhar())))
@@ -232,7 +227,7 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
         controles = [
             ft.Row(controls=[
                 ft.IconButton(ft.Icons.ARROW_BACK,
-                              tooltip="Matérias",
+                              tooltip="Matérias", width=48, height=48,
                               on_click=lambda e: (
                                   estado.update(detalhe_id=None),
                                   redesenhar())),
@@ -289,7 +284,7 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
         controles.append(ft.Row(controls=[
             ft.Text("BARALHOS", size=13, weight=ft.FontWeight.BOLD,
                     color=ft.Colors.ON_SURFACE_VARIANT, expand=True),
-            ft.TextButton("Ver todos",
+            ft.TextButton("Ver todos", height=48,
                           on_click=lambda e: ir_flashcards()),
         ], vertical_alignment=ft.CrossAxisAlignment.CENTER))
         if baralhos:
@@ -313,7 +308,8 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
         controles.append(ft.Row(controls=[
             ft.Text("NOTAS", size=13, weight=ft.FontWeight.BOLD,
                     color=ft.Colors.ON_SURFACE_VARIANT, expand=True),
-            ft.TextButton("Ver todas", on_click=lambda e: ir_notas()),
+            ft.TextButton("Ver todas", height=48,
+                          on_click=lambda e: ir_notas()),
         ], vertical_alignment=ft.CrossAxisAlignment.CENTER))
         if notas:
             controles.append(comp.lista_itens([
@@ -336,14 +332,22 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
                     weight=ft.FontWeight.BOLD,
                     color=ft.Colors.ON_SURFACE_VARIANT, expand=True),
             ft.TextButton(
-                "Ver tarefas",
+                "Ver tarefas", height=48,
                 on_click=lambda e: navegar("tarefas") if navegar else None),
         ], vertical_alignment=ft.CrossAxisAlignment.CENTER))
         if tarefas:
             itens = []
             for tarefa in tarefas:
-                def alternar(e, tid=tarefa["id"]):
+                def alternar(e, tid=tarefa["id"], titulo=tarefa["titulo"],
+                             lembrete=tarefa["lembrete"]):
                     banco.alternar_tarefa(tid, bool(e.control.value))
+                    if servico:
+                        if e.control.value:
+                            servico.cancelar_lembrete("tarefa", tid)
+                        elif lembrete:
+                            servico.agendar_lembrete(
+                                "tarefa", tid, f"Tarefa: {titulo}",
+                                lembrete)
                     redesenhar()
                 detalhes = []
                 if tarefa["prazo"]:
@@ -353,8 +357,9 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
                     detalhes.append("Prioridade alta")
                 itens.append(comp.item_lista(
                     tarefa["titulo"], "  •  ".join(detalhes),
-                    leading=ft.Checkbox(value=False, on_change=alternar,
-                                        scale=1.15),
+                    leading=comp.caixa(
+                        f"Concluir tarefa {tarefa['titulo']}", False,
+                        alternar),
                     trailing=comp.pontinho(materia["cor"], 14)))
             controles.append(comp.lista_itens(itens))
         else:
