@@ -1,6 +1,6 @@
-"""Regressões da revisão: IA (modelo/erro/timeout), Pomodoro (tick
-leve e fim de fase com tarefa excluída), autosave de notas, backup
-na tela, ruído fora da UI e teto das listagens da IA.
+"""Review regressions: AI (model/error/timeout), Pomodoro (light
+tick and phase end with a deleted task), notes autosave, backup
+on screen, noise off the UI and AI listing ceiling.
 """
 
 import io
@@ -145,7 +145,7 @@ class TestModeloIA(unittest.TestCase):
         with patch("urllib.request.urlopen", return_value=Resposta()):
             with self.assertRaises(ia.ErroIA):
                 ia.perguntar("gemini", "chave-fake", "oi")
-        # JSON válido, mas sem candidates (resposta bloqueada).
+        # Valid JSON, but no candidates (blocked response).
         with patch.object(ia, "_post_json", return_value={"candidates": []}):
             with self.assertRaises(ia.ErroIA):
                 ia.perguntar("gemini", "chave-fake", "oi")
@@ -170,7 +170,7 @@ class TestAssistenteNaoTrava(unittest.TestCase):
         self.assertFalse(estado["ocupado"])
         self.assertEqual(len(terminou), 1)
         self.assertIn("demorou demais", str(terminou[0][1]))
-        time.sleep(0.5)  # resultado tardio não chama de novo
+        time.sleep(0.5)  # late result does not call again
         self.assertEqual(len(terminou), 1)
         self.assertFalse(estado["ocupado"])
 
@@ -203,7 +203,7 @@ class TestAssistenteNaoTrava(unittest.TestCase):
             botao = achar(tela, ft.TextButton, "Limpar conversa")
             self.assertIsNotNone(botao)
             botao.on_click(None)
-            self.assertEqual(len(estado["historico"]), 2)  # ainda não
+            self.assertEqual(len(estado["historico"]), 2)  # not yet
             self.assertEqual(len(page.dialogos), 1)
             confirmar = achar(page.dialogos[0], ft.FilledButton, "Limpar")
             confirmar.on_click(None)
@@ -257,19 +257,19 @@ class TestPomodoro(BaseBanco):
         self.assertIsNotNone(iniciar)
         iniciar.on_click(None)
         self.assertTrue(estado["rodando"])
-        # Exclui a tarefa associada NO MEIO do foco (outra aba).
+        # Delete the associated task MID-focus (another tab).
         self.banco.excluir_tarefa(tarefa_id)
         prazo = time.time() + 5
         while estado["fase"] == "foco" and time.time() < prazo:
             time.sleep(0.05)
-        self.assertEqual(estado["fase"], "pausa")       # fase trocou
+        self.assertEqual(estado["fase"], "pausa")       # phase switched
         self.assertFalse(estado["rodando"])
-        self.assertEqual(audio_falso.avisos, 1)         # sino tocou
+        self.assertEqual(audio_falso.avisos, 1)         # bell rang
         self.assertGreaterEqual(servico.cancelados, 1)
-        self.assertTrue(self.page.dialogos)             # notificação
+        self.assertTrue(self.page.dialogos)             # notification
         sessoes = self.banco.listar_sessoes_foco()
-        self.assertEqual(len(sessoes), 1)               # sessão salva
-        self.assertIsNone(sessoes[0]["tarefa_id"])      # sem a excluída
+        self.assertEqual(len(sessoes), 1)               # session saved
+        self.assertIsNone(sessoes[0]["tarefa_id"])      # without the deleted one
         self.assertGreaterEqual(sessoes[0]["duracao_segundos"], 120)
 
     def test_salvar_sessao_com_materia_excluida(self):
@@ -292,7 +292,7 @@ class TestPomodoro(BaseBanco):
         class ControleFalso:
             def __init__(self, value):
                 self.value = value
-                self.page = object()  # montado na página
+                self.page = object()  # mounted on the page
 
         relogio, anel = ControleFalso(""), ControleFalso(0)
         estado["_relogio"], estado["_anel"] = relogio, anel
@@ -305,7 +305,7 @@ class TestPomodoro(BaseBanco):
         self.assertIn(relogio.value, ("01:30", "01:29"))
         self.assertAlmostEqual(anel.value, 0.9, delta=0.02)
         self.assertEqual(self.page.atualizacoes[-1], (relogio, anel))
-        # Em outra aba (controle fora da página): não atualiza nada.
+        # On another tab (control off-page): update nothing.
         class ForaDaPagina:
             value = "x"
 
@@ -337,7 +337,7 @@ class TestAutosaveNotas(unittest.TestCase):
             banco_falso["texto"] = "velho"
 
         autosave.agendar(gravar_velho)
-        time.sleep(0.05)  # gravação velha já começou (lenta)
+        time.sleep(0.05)  # old write already started (slow)
         ok = autosave.agora(
             lambda: banco_falso.update(texto="novo"))
         self.assertTrue(ok)
@@ -406,7 +406,7 @@ class TestBackupNaTela(BaseBanco):
         salvar.on_click(None)
         self.assertEqual(self.banco.obter_config("ia_modelo_gemini"),
                          "meu-modelo-novo")
-        # Modelo inválido não salva e avisa no campo.
+        # Invalid model does not save and warns in the field.
         campo.value = "modelo com espaço"
         salvar.on_click(None)
         self.assertEqual(self.banco.obter_config("ia_modelo_gemini"),
@@ -423,7 +423,8 @@ class TestBackupNaTela(BaseBanco):
         urls = [b.url for b in botoes]
         self.assertIn("https://www.instagram.com/suricatos_anonimos/",
                       urls)
-        self.assertIn("https://github.com/suricatosanonimos", urls)
+        self.assertIn(
+            "https://github.com/suricatosanonimos/lifehub-flet", urls)
 
 
 class TestAudioForaDaUI(unittest.TestCase):
@@ -438,11 +439,11 @@ class TestAudioForaDaUI(unittest.TestCase):
         with patch.object(audio, "gerar_ruido", geracao_lenta):
             inicio = time.time()
             servico.iniciar_ruido("rosa")
-            self.assertLess(time.time() - inicio, 0.15)  # não travou
-            servico.parar_ruido()  # antes de terminar de gerar
+            self.assertLess(time.time() - inicio, 0.15)  # did not freeze
+            servico.parar_ruido()  # before finishing generating
             time.sleep(0.5)
         self.assertEqual(servico.ruido_atual, "nenhum")
-        self.assertIsNone(servico._ruido.src)  # pedido vencido não toca
+        self.assertIsNone(servico._ruido.src)  # stale request does not play
 
 
 class TestToolsTeto(BaseBanco):

@@ -1,7 +1,7 @@
-"""Tarefas completas (fase 2): caixa de entrada, listas/projetos,
-subtarefas na tela, prioridade, quando × prazo, matéria, editar,
-concluir com desfazer e arquivar. Data/hora só por seletor visual
-(roda estilo iPhone + chips + calendário) — nunca digitando.
+"""Full tasks (phase 2): inbox, lists/projects, on-screen subtasks,
+priority, when × deadline, subject, edit, complete with undo and
+archive. Date/time only via visual picker (iPhone-style wheel +
+chips + calendar) — never by typing.
 """
 
 from datetime import date
@@ -27,7 +27,7 @@ def _data_da_tarefa(tarefa) -> date | None:
 
 
 def classificar_tarefas(tarefas, hoje: date | None = None) -> dict:
-    """Pendentes em atrasadas / hoje / próximas / sem data."""
+    """Pending split into overdue / today / upcoming / no date."""
     hoje = hoje or date.today()
     grupos = {"atrasadas": [], "hoje": [], "proximas": [], "sem_data": []}
     for tarefa in tarefas:
@@ -261,7 +261,7 @@ def abrir_editor_lista(page, banco, lista=None, atualizar=None):
     ])
 
 
-# -------------------------------------------------------------------- tela
+# -------------------------------------------------------------------- screen
 def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
                  navegar=None) -> ft.Column:
     estado = estado if estado is not None else {}
@@ -293,7 +293,7 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
             atualizar()
         return ao_clicar
 
-    # ------------------------------------------------------------ linha
+    # ------------------------------------------------------------ row
     def linha(tarefa, arquivada=False):
         feita = bool(tarefa["feita"])
         detalhes = []
@@ -497,7 +497,7 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ], spacing=2, tight=True)
 
-    # -------------------------------------------------------- adição rápida
+    # -------------------------------------------------------- quick add
     campo_rapido = comp.campo_texto("O que você precisa fazer?",
                                     expand=True)
     campo_rapido.prefix_icon = ft.Icons.ADD_TASK
@@ -522,7 +522,7 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
             lista_id_padrao=lista_atual["id"] if lista_atual else None,
             quando_padrao=hoje.isoformat() if filtro == "hoje" else "")
 
-    # ------------------------------------------------------------- montagem
+    # ------------------------------------------------------------- layout
     acoes_topo = []
     if navegar:
         acoes_topo.append(ft.IconButton(
@@ -629,7 +629,7 @@ def tela_tarefas(page, banco, atualizar, servico=None, estado=None,
             controles.append(comp.estado_vazio(
                 ft.Icons.PLAYLIST_ADD, "Lista vazia",
                 "Adicione a primeira tarefa desta lista no campo acima."))
-    else:  # todas
+    else:  # all
         secao("Atrasadas", grupos["atrasadas"])
         secao("Hoje", grupos["hoje"])
         secao("Próximas", grupos["proximas"])

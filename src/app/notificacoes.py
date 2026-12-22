@@ -1,24 +1,25 @@
-"""Notificações do Meu Dia: nativas no Android, SnackBar como reserva.
+"""Meu Dia notifications: native on Android, SnackBar as fallback.
 
-Android empacotado usa a extensão oficial `flet-notifications` 1.1.4
-(sobre flutter_local_notifications), instanciada UMA vez em main.py e
-registrada em page.services. Com ela, lembretes agendados chegam com
-som/vibração mesmo com o app fechado e sobrevivem a reiniciar o
-aparelho. Fora do Android (web/desktop) ou sem a extensão, o aviso é
-o SnackBar dentro do app (verificador periódico em main.py).
+Packaged Android uses the official `flet-notifications` 1.1.4
+extension (over flutter_local_notifications), instantiated ONCE in
+main.py and registered in page.services. With it, scheduled
+reminders arrive with sound/vibration even with the app closed and
+survive device restarts. Off Android (web/desktop) or without the
+extension, the notice is the in-app SnackBar (periodic checker in
+main.py).
 
-Limites reais (também explicados na tela de Permissões):
-- Permissão negada = silêncio: Android 13+ exige POST_NOTIFICATIONS
-  concedida; negando duas vezes, só reativa nas configurações.
-- Horário exato é concessão: sem SCHEDULE_EXACT_ALARM liberado pelo
-  usuário, o Android pode atrasar alguns minutos (modo inexato).
-  Tentamos exato quando liberado e caímos para inexato sem quebrar.
-- Som/vibração/importância do canal são imutáveis após a criação:
-  por isso há um canal por combinação som/vibração escolhida.
-- Modo silencioso/Não Perturbe e ajustes do canal pelo usuário mandam
-  mais que o código. Force-stop cancela tudo até abrir o app de novo.
-- Economia de bateria agressiva (ex.: Huawei/EMUI) pode atrasar
-  avisos; liberar o app da otimização de bateria ajuda.
+Real limits (also explained on the Permissions screen):
+- Permission denied = silence: Android 13+ requires granted
+  POST_NOTIFICATIONS; denying twice, only settings re-enable it.
+- Exact time is a grant: without user-allowed SCHEDULE_EXACT_ALARM,
+  Android may delay a few minutes (inexact mode).
+  We try exact when allowed and fall back to inexact without breaking.
+- Channel sound/vibration/importance are immutable after creation:
+  hence one channel per chosen sound/vibration combination.
+- Silent mode/Do Not Disturb and user channel tweaks override code.
+  Force-stop cancels everything until the app is opened again.
+- Aggressive battery saving (e.g. Huawei/EMUI) may delay notices;
+  exempting the app from battery optimization helps.
 """
 
 from datetime import datetime, timedelta
@@ -27,16 +28,16 @@ CHAVE_ATIVAS = "notificacoes_ativas"
 CHAVE_SOM = "notificacoes_som"
 CHAVE_VIBRACAO = "notificacoes_vibracao"
 
-# IDs estáveis e sem colisão entre tipos (cancelar sem guardar mapa).
-# O esquema antigo somava bases de 100 mil: registro de id > 100 mil
-# colidia com o tipo seguinte. Agora o id de 31 bits (limite do
-# Android) é montado por campos: tipo (3 bits) | registro (24 bits,
-# até 16,7 milhões) | ocorrência (4 bits, até 16 por registro — as
-# 12 ocorrências futuras de um recorrente têm ids próprios).
+# Stable IDs with no collision between types (cancel without a map).
+# The old scheme added 100k bases: a record id > 100k
+# collided with the next type. Now the 31-bit id (Android limit)
+# is built from fields: type (3 bits) | record (24 bits,
+# up to 16.7 million) | occurrence (4 bits, up to 16 per record — the
+# 12 future occurrences of a recurring item have their own ids).
 _TIPOS_ID = {"tarefa": 1, "evento": 2, "vencimento": 3,
              "aniversario": 4, "habito": 5, "pomodoro": 6, "teste": 7}
-# Id do Pomodoro no esquema antigo: a reconciliação não cancela um
-# fim de foco já agendado por versão anterior do app.
+# Pomodoro id in the old scheme: reconciliation does not cancel a
+# focus end already scheduled by a previous app version.
 _ID_POMODORO_LEGADO = 400000
 
 
@@ -49,25 +50,32 @@ def id_notificacao(tipo: str, registro_id: int = 0,
 
 
 def parse_lembrete(texto: str, agora: datetime | None = None) -> str:
-    """Converte '14:30', '22/12 14:30' ou '22/12/2026 14:30' para ISO.
-
-    Devolve '' para texto vazio e levanta ValueError para formato inválido.
+    """Convert '14:30', '22/12 14:30' or '22/12/2026 14:30' to ISO.
+    
+    Returns '' for empty text and raises ValueError for invalid format.
     """
     texto = (texto or "").strip()
     if not texto:
         return ""
     agora = agora or datetime.now()
     for formato in ("%d/%m/%Y %H:%M", "%d/%m %H:%M", "%H:%M"):
+        # %d/%m parses into year 1900 (not a leap year), so Feb 29
+        # always failed; append the current year before parsing.
+        candidato = texto
+        if formato == "%d/%m %H:%M":
+            dia_mes, _, hora = texto.partition(" ")
+            candidato = f"{dia_mes}/{agora.year} {hora}"
+            formato_parse = "%d/%m/%Y %H:%M"
+        else:
+            formato_parse = formato
         try:
-            quando = datetime.strptime(texto, formato)
+            quando = datetime.strptime(candidato, formato_parse)
         except ValueError:
             continue
         if formato == "%H:%M":
             quando = quando.replace(
                 year=agora.year, month=agora.month, day=agora.day
             )
-        elif formato == "%d/%m %H:%M":
-            quando = quando.replace(year=agora.year)
         return quando.isoformat(timespec="minutes")
     raise ValueError(
         "Use o formato 14:30, 22/12 14:30 ou 22/12/2026 14:30."
@@ -75,13 +83,17 @@ def parse_lembrete(texto: str, agora: datetime | None = None) -> str:
 
 
 def formatar_quando(iso: str) -> str:
-    quando = datetime.fromisoformat(iso)
+    try:
+        quando = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return ""
     return quando.strftime("%d/%m às %H:%M")
 
 
 class ServicoNotificacoes:
-    """Camada única de avisos; telas chamam agendar/cancelar sem saber
-    se por baixo é notificação nativa ou SnackBar."""
+    """Single notice layer; screens call schedule/cancel without knowing
+    whether underneath is a native notification or a SnackBar.
+    """
 
     def __init__(self, page, banco, notificar_fallback=None):
         self.page = page
@@ -99,9 +111,9 @@ class ServicoNotificacoes:
                 if servicos is not None:
                     servicos.append(self._servico)
             except Exception:
-                self._servico = None  # sem extensão: cai para SnackBar
+                self._servico = None  # no extension: fall back to SnackBar
 
-    # ------------------------------------------------------------ estado
+    # ------------------------------------------------------------ state
     @property
     def eh_android(self) -> bool:
         if getattr(self.page, "web", False):
@@ -139,13 +151,13 @@ class ServicoNotificacoes:
         return NotificationOptions(android=AndroidOptions(
             channel=self._canal_id(), silent=not self.som))
 
-    # -------------------------------------------------------- ciclo de vida
+    # -------------------------------------------------------- lifecycle
     async def inicializar(self) -> bool:
-        """Cria o canal (com som) e reconcilia agendamentos.
-
-        Idempotente no sucesso; se falhar, NÃO marca como
-        inicializado — a próxima chamada tenta de novo (antes, uma
-        falha na abertura desligava as notificações até reiniciar).
+        """Create the channel (with sound) and reconcile schedules.
+        
+        Idempotent on success; if it fails, does NOT mark itself
+        initialized — the next call retries (before, a startup failure
+        turned notifications off until restart).
         """
         if self._inicializado:
             return True
@@ -176,7 +188,7 @@ class ServicoNotificacoes:
         self._canais_criados.add(canal_id)
 
     async def pedir_permissao(self) -> bool:
-        """Pede POST_NOTIFICATIONS (chamar de um gesto do usuário)."""
+        """Request POST_NOTIFICATIONS (call from a user gesture)."""
         if not self.nativo:
             return False
         try:
@@ -217,7 +229,7 @@ class ServicoNotificacoes:
             except Exception:
                 pass
 
-    # ------------------------------------------------------------ agendar
+    # ------------------------------------------------------------ schedule
     async def _modo_agendamento(self):
         from flet_notifications import AndroidScheduleMode
 
@@ -228,9 +240,10 @@ class ServicoNotificacoes:
     @staticmethod
     def _payload(tipo: str, registro_id: int, ocorrencia: int,
                  quando: datetime) -> str:
-        """Identidade completa do agendamento. A reconciliação compara
-        o payload pendente com o desejado para não reagendar o que
-        já está certo (o sistema não devolve a data agendada)."""
+        """Full schedule identity. Reconciliation compares the pending
+        payload with the desired one so as not to reschedule what is
+        already right (the system does not return the scheduled date).
+        """
         return (f"{tipo}:{registro_id}:{ocorrencia}:"
                 f"{quando.isoformat(timespec='minutes')}")
 
@@ -238,11 +251,15 @@ class ServicoNotificacoes:
                       quando: datetime, corpo: str = "",
                       ocorrencia: int = 0, _modo=None,
                       _opcoes=None) -> bool:
-        """Agenda (ou reagenda) um aviso; False se ficou no fallback."""
+        """Schedule (or reschedule) a notice; False if it stayed on fallback."""
+        if quando.tzinfo is not None:
+            # Compare/schedule in local naive time like the rest of
+            # the app; aware vs naive comparison raised TypeError.
+            quando = quando.astimezone().replace(tzinfo=None)
         if not self.ativas or quando <= datetime.now():
             return False
         if not self.nativo:
-            return False  # fallback: verificador/SnackBar cuida
+            return False  # fallback: checker/SnackBar handles it
         try:
             await self._garantir_canal()
             await self._servico.schedule(
@@ -260,8 +277,9 @@ class ServicoNotificacoes:
 
     async def cancelar(self, tipo: str, registro_id: int = 0,
                        ocorrencia: int | None = None):
-        """Cancela uma ocorrência; sem `ocorrencia`, cancela todas as
-        do registro (recorrente tem várias agendadas)."""
+        """Cancel one occurrence; without `ocorrencia`, cancel all of the
+        record's (a recurring item has several scheduled).
+        """
         if not self.nativo:
             return
         ocorrencias = [ocorrencia] if ocorrencia is not None \
@@ -295,12 +313,12 @@ class ServicoNotificacoes:
             self._fallback(self.page, titulo)
 
     async def reconciliar(self) -> dict:
-        """Banco × pendentes do sistema, incremental.
-
-        Agenda só o que falta/mudou (payload+titulo iguais ao
-        pendente = mantém, sem reagendar tudo a cada abertura),
-        cancela órfãos e pula registro inválido sem derrubar os
-        demais. Devolve {agendadas, mantidas, canceladas, falhas}.
+        """Database × system pendings, incremental.
+        
+        Schedules only what is missing/changed (payload+title equal to the
+        pending one = keep, without rescheduling everything on each open),
+        cancels orphans and skips an invalid record without taking the
+        others down. Returns {agendadas, mantidas, canceladas, falhas}.
         """
         resumo = {"agendadas": 0, "mantidas": 0,
                   "canceladas": 0, "falhas": 0}
@@ -318,10 +336,10 @@ class ServicoNotificacoes:
                     lembrete["tipo"], lembrete["id"], ocorrencia)
             except (KeyError, TypeError, ValueError):
                 resumo["falhas"] += 1
-                continue  # registro inválido não derruba os outros
+                continue  # invalid record does not take the others down
             desejadas[identificador] = (lembrete, quando, ocorrencia)
         try:
-            pendentes = await self._servico.get_pending()
+            pendentes = await self._servico.get_pending() or []
         except Exception:
             pendentes = []
         pendente_por_id = {}
@@ -334,7 +352,7 @@ class ServicoNotificacoes:
                     resumo["canceladas"] += 1
                 except Exception:
                     resumo["falhas"] += 1
-        # Modo/opções uma vez só (eram 2 consultas + 1 ponte por item).
+        # Mode/options once only (were 2 queries + 1 bridge call per item).
         try:
             modo = await self._modo_agendamento()
             opcoes = self._opcoes()
@@ -360,15 +378,15 @@ class ServicoNotificacoes:
                 resumo["falhas"] += 1
         return resumo
 
-    # ---------------------------------------------- atalhos síncronos (telas)
+    # ---------------------------------------------- sync shortcuts (screens)
     def _rodar(self, corrotina):
         executar = getattr(self.page, "run_task", None)
         if executar is not None:
             async def _executar():
                 await corrotina
 
-            executar(_executar)  # run_task exige função de corrotina
-        else:  # testes/página falsa: fecha a corrotina sem rodar
+            executar(_executar)  # run_task requires a coroutine function
+        else:  # tests/fake page: close the coroutine without running it
             corrotina.close()
 
     def agendar_lembrete(self, tipo: str, registro_id: int, titulo: str,

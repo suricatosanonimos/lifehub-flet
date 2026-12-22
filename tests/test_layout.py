@@ -1,4 +1,4 @@
-"""Testes do layout vertical/horizontal (celular e tablet)."""
+"""Portrait/landscape layout tests (phone and tablet)."""
 
 import pathlib
 import sys
@@ -34,13 +34,13 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(layout.colunas_grade(400), 1)
 
     def test_tablet_em_pe(self):
-        # MatePad SE em pé: ~800dp de largura.
+        # MatePad SE portrait: ~800dp wide.
         self.assertFalse(layout.usar_rail(800, 1280))
         self.assertEqual(layout.largura_conteudo(800, 1280), 768)
         self.assertEqual(layout.colunas_grade(800), 2)
 
     def test_tablet_deitado_rail_e_conteudo_largo(self):
-        # MatePad SE deitado: ~1280dp de largura.
+        # MatePad SE landscape: ~1280dp wide.
         self.assertTrue(layout.horizontal(1280, 800))
         self.assertTrue(layout.usar_rail(1280, 800))
         self.assertEqual(layout.largura_conteudo(1280, 800), 1100)

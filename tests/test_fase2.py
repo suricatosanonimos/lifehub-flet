@@ -1,6 +1,6 @@
-"""Testes da fase 2: Hoje, Tarefas, Agenda, Hábitos, Objetivos,
-Finanças, Humor, Aniversários, Vencimentos, busca global, clima
-(Open-Meteo com cache), ICS e seletores visuais de data/hora.
+"""Phase 2 tests: Today, Tasks, Agenda, Habits, Goals, Finances,
+Mood, Birthdays, Due dates, global search, weather (Open-Meteo
+with cache), ICS and visual date/time pickers.
 """
 
 import json
@@ -157,7 +157,7 @@ class TestBancoFase2(BancoTemporario):
         self.semear()
         ocorrencias = self.banco.ocorrencias_entre(
             self.hoje, self.hoje + timedelta(days=14))
-        self.assertEqual(len(ocorrencias), 3)  # semanal: hoje, +7, +14
+        self.assertEqual(len(ocorrencias), 3)  # weekly: today, +7, +14
         aniversarios = self.banco.aniversarios_entre(
             self.hoje, self.hoje + timedelta(days=7))
         self.assertEqual(len(aniversarios), 1)
@@ -176,7 +176,7 @@ class TestBancoFase2(BancoTemporario):
         historico = self.banco.historico_habito(ids["habito"], 28)
         self.assertEqual(len(historico), 28)
         self.assertEqual(historico[-1]["valor"], 3)
-        # Streak de estudo: foco >= 10 min hoje.
+        # Study streak: focus >= 10 min today.
         self.assertEqual(self.banco.sequencia_estudo(self.hoje), 1)
 
     def test_objetivo_revisao_e_juntado(self):
@@ -254,7 +254,7 @@ class TestIcs(BancoTemporario):
         self.assertIn("RRULE:FREQ=WEEKLY", texto)
         self.assertIn("Aniversário: Mãe", texto)
         resultado = ics.importar(self.banco, texto)
-        # Prova já existe (pulada); aniversário vira evento anual novo.
+        # Exam already exists (skipped); birthday becomes a new yearly event.
         self.assertEqual(resultado["pulados"], 1)
         self.assertEqual(resultado["criados"], 1)
         de_novo = ics.importar(self.banco, texto)
@@ -297,7 +297,7 @@ class TestClima(BancoTemporario):
                           side_effect=OSError("sem rede")):
             resultado = clima.atualizar(self.banco)
         self.assertEqual(resultado["cidade"], "Ipiaú")
-        # Sem cidade configurada: não busca nada.
+        # No city configured: fetch nothing.
         self.banco.salvar_config(clima.CHAVE_CIDADE, "")
         self.assertIsNotNone(clima.atualizar(self.banco))
 
@@ -389,7 +389,7 @@ class TestTelasFase2(BancoTemporario):
         for largura, altura in ((390, 844), (1280, 800)):
             page = PaginaFalsa(largura, altura)
             estado_app = EstadoApp()
-            estado_app.hoje["clima_tentou"] = True  # sem rede no teste
+            estado_app.hoje["clima_tentou"] = True  # no network in the test
             for nome, tela in self._todas(page, estado_app).items():
                 self.assertTrue(tela.controls, f"{nome} {largura}x{altura}")
                 for controle in arvore(tela):
@@ -433,7 +433,7 @@ class TestTelasFase2(BancoTemporario):
             self.assertIsInstance(dialogo, ft.AlertDialog)
 
     def test_sem_campo_digitavel_de_data_hora(self):
-        """Nenhuma tela da fase 2 pede data/hora digitada."""
+        """No phase 2 screen asks for a typed date/time."""
         import pathlib
         raiz = pathlib.Path(__file__).resolve().parents[1] / "src" / "app"
         for nome in ("tarefas.py", "agenda.py", "vida.py", "hoje.py"):

@@ -1,20 +1,20 @@
-"""Layout responsivo + navegação do Meu Dia.
+"""Responsive layout + Meu Dia navigation.
 
-Regras puras (testáveis, sem tela): rail lateral no tablet deitado /
-tela larga, barra inferior com 5 destinos no vertical, largura máxima
-do conteúdo e colunas de grade. Pensado para celular Android e para o
-tablet Huawei MatePad SE (~10,4"): em pé ~800dp, deitado ~1280dp.
+Pure rules (testable, no screen): side rail on landscape tablet /
+wide screen, bottom bar with 5 destinations in portrait, maximum
+content width and grid columns. Designed for Android phones and the
+Huawei MatePad SE tablet (~10.4"): portrait ~800dp, landscape ~1280dp.
 
-Navegação: 5 destinos fixos (Hoje · Tarefas · Estudar · Vida · Mais);
-sub-telas empilham numa pilha simples (PilhaNavegacao) com voltar
-visível. Estado que precisa sobreviver à troca de aba/rotação vive em
-EstadoApp, fora da árvore de controles.
+Navigation: 5 fixed destinations (Hoje · Tarefas · Estudar · Vida ·
+Mais); sub-screens stack on a simple stack (PilhaNavegacao) with a
+visible back. State that must survive tab switches/rotation lives
+in EstadoApp, outside the control tree.
 """
 
 from dataclasses import dataclass, field
 
-# Todas as orientações liberadas no Android empacotado: o app gira
-# livremente entre vertical e horizontal (fullUser no Android).
+# All orientations allowed on packaged Android: the app rotates
+# freely between portrait and landscape (fullUser on Android).
 ORIENTACOES_LIVRES = [
     "portrait_up",
     "portrait_down",
@@ -22,26 +22,26 @@ ORIENTACOES_LIVRES = [
     "landscape_right",
 ]
 
-# A partir desta largura (dp) o layout é de tablet/tela larga.
+# From this width (dp) the layout is tablet/wide screen.
 LARGURA_TABLET = 700
-# A partir desta largura a navegação vira lateral (rail), liberando
-# altura para o conteúdo — essencial no tablet deitado.
+# From this width navigation becomes a side rail, freeing
+# content height — essential on the landscape tablet.
 LARGURA_RAIL = 840
 LARGURA_MAX_CONTEUDO = 1100
 LARGURA_RAIL_PX = 88
 
 
 def horizontal(largura: float, altura: float) -> bool:
-    """True quando a tela está deitada (mais larga que alta)."""
+    """True when the screen is landscape (wider than tall)."""
     return bool(largura and altura and largura > altura)
 
 
 def usar_rail(largura: float, altura: float) -> bool:
-    """Rail no horizontal/tablet largo; barra inferior no vertical.
-
-    Tablet deitado (~1280dp) e celular deitado (~800x360dp) ganham
-    altura de conteúdo; celular/tablet em pé usam a barra inferior
-    de 5 destinos (legível mesmo em 360dp).
+    """Rail on landscape/wide tablet; bottom bar in portrait.
+    
+    Landscape tablet (~1280dp) and landscape phone (~800x360dp) gain
+    content height; portrait phone/tablet use the 5-destination
+    bottom bar (readable even at 360dp).
     """
     if not largura:
         return False
@@ -51,23 +51,23 @@ def usar_rail(largura: float, altura: float) -> bool:
 
 
 def largura_conteudo(largura: float, altura: float):
-    """Largura máxima do conteúdo, ou None para ocupar a tela toda."""
+    """Maximum content width, or None to fill the whole screen."""
     if not largura or largura < LARGURA_TABLET:
         return None
-    disponivel = largura - 32  # padding da página
+    disponivel = largura - 32  # page padding
     if usar_rail(largura, altura):
         disponivel -= LARGURA_RAIL_PX
     return min(disponivel, LARGURA_MAX_CONTEUDO)
 
 
 def colunas_grade(largura: float) -> int:
-    """Colunas das grades de cartões: 2 no tablet, 1 no celular."""
+    """Card grid columns: 2 on tablet, 1 on phone."""
     return 2 if largura and largura >= LARGURA_TABLET else 1
 
 
-# ------------------------------------------------------------ navegação
-# (chave, ícone inativo, ícone ativo, rótulo) — nomes de ícone do
-# ft.Icons resolvidos em main.py para este módulo continuar puro.
+# ------------------------------------------------------------ navigation
+# (key, inactive icon, active icon, label) — ft.Icons icon names
+# resolved in main.py so this module stays pure.
 DESTINOS = [
     ("hoje", "TODAY_OUTLINED", "TODAY", "Hoje"),
     ("tarefas", "CHECK_CIRCLE_OUTLINE", "CHECK_CIRCLE", "Tarefas"),
@@ -78,13 +78,13 @@ DESTINOS = [
 
 CHAVES_DESTINOS = [d[0] for d in DESTINOS]
 
-# Destinos antigos (8 abas) → rota nova, para atalhos legados não quebrarem.
+# Old destinations (8 tabs) → new route, so legacy shortcuts do not break.
 ROTAS_LEGADAS = {
     0: "hoje", 1: "tarefas", 2: "objetivos", 3: "notas",
     4: "flashcards", 5: "calendario", 6: "pomodoro", 7: "ia",
 }
 
-# Em qual destino principal cada sub-tela mora (para destacar a barra).
+# Which main destination each sub-screen lives in (to highlight the bar).
 DESTINO_DA_ROTA = {
     "hoje": "hoje",
     "tarefas": "tarefas",
@@ -98,6 +98,7 @@ DESTINO_DA_ROTA = {
     "configuracoes": "mais", "config_aparencia": "mais",
     "config_notificacoes": "mais", "config_ia": "mais",
     "config_dados": "mais", "config_sobre": "mais",
+    "config_privacidade": "mais", "config_termos": "mais",
     "config_permissoes": "mais", "apresentacao": "mais",
 }
 
@@ -110,11 +111,11 @@ class Rota:
 
 
 class PilhaNavegacao:
-    """Pilha simples de sub-telas: raiz = destino principal.
-
-    Trocar de destino zera a pilha; abrir sub-tela empilha; voltar
-    desempilha (nunca abaixo da raiz). É o que o botão voltar do
-    Android e o "←" da tela consomem.
+    """Simple sub-screen stack: root = main destination.
+    
+    Switching destination resets the stack; opening a sub-screen pushes;
+    back pops (never below the root). This is what the Android back
+    button and the screen's "←" consume.
     """
 
     def __init__(self, raiz: str = "hoje"):
@@ -137,7 +138,7 @@ class PilhaNavegacao:
         return self.atual
 
     def abrir(self, chave: str, titulo: str = "", **dados) -> Rota:
-        # Abrir a mesma rota de novo só atualiza (sem duplicar na pilha).
+        # Opening the same route again only updates (no stack duplicate).
         if self.atual.chave == chave:
             self.atual.titulo = titulo or self.atual.titulo
             self.atual.dados.update(dados)
@@ -157,46 +158,46 @@ class PilhaNavegacao:
 
 @dataclass
 class EstadoApp:
-    """Estado fora da tela: sobrevive a troca de aba e rotação."""
+    """State outside the screen: survives tab switches and rotation."""
 
     pilha: PilhaNavegacao = field(default_factory=PilhaNavegacao)
-    # Onboarding (passo atual; -1 = não exibindo)
+    # Onboarding (current step; -1 = not showing)
     onboarding_passo: int = -1
     onboarding_templates: set = field(default_factory=set)
-    # Flashcards: sessão de revisão em andamento
+    # Flashcards: review session in progress
     flashcards: dict = field(
         default_factory=lambda: {"indice": 0, "virado": False})
-    # Calendário: mês/dia selecionados (date ou None)
+    # Calendar: selected month/day (date or None)
     calendario: dict = field(default_factory=dict)
-    # Pomodoro: fase/prazo/tarefa (conta por relógio, não decremento)
+    # Pomodoro: phase/deadline/task (clock-based, not decrement)
     pomodoro: dict = field(default_factory=dict)
-    # Filtros por matéria por tela (chave da tela -> materia_id ou None)
+    # Per-screen subject filters (screen key -> materia_id or None)
     filtros_materia: dict = field(default_factory=dict)
-    # Fase 2: estado das telas novas (sobrevive a aba/rotação)
+    # Phase 2: new screens' state (survives tab/rotation)
     hoje: dict = field(default_factory=dict)
     tarefas: dict = field(default_factory=dict)
     financas: dict = field(default_factory=dict)
     habitos: dict = field(default_factory=dict)
     humor: dict = field(default_factory=dict)
     busca: dict = field(default_factory=dict)
-    # Fase 3: estudos (notas/matérias/IA) — sessão fora da árvore
+    # Phase 3: studies (notes/subjects/AI) — session outside the tree
     notas: dict = field(default_factory=dict)
     materias: dict = field(default_factory=dict)
     ia: dict = field(default_factory=dict)
 
 
 def tratar_voltar(estado: EstadoApp) -> bool:
-    """Consome um "voltar" (botão do Android ou seta da tela).
-
-    Ordem: passo do onboarding, sub-vista interna da tela atual
-    (detalhe de baralho/matéria) e só então a pilha de rotas.
-    Devolve True se consumiu; False = pode sair do app.
+    """Consume a "back" (Android button or screen arrow).
+    
+    Order: onboarding step, current screen's inner sub-view
+    (deck/subject detail) and only then the route stack.
+    Returns True if consumed; False = may leave the app.
     """
     if estado.onboarding_passo > 0:
         estado.onboarding_passo -= 1
         return True
     if estado.onboarding_passo == 0:
-        return True  # onboarding aberto: voltar não sai do app
+        return True  # onboarding open: back does not leave the app
     rota = estado.pilha.atual.chave
     if rota == "flashcards" and \
             estado.flashcards.get("vista") == "baralho":

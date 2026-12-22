@@ -1,9 +1,9 @@
-"""Matérias e idiomas (fase 3): lista agrupada + tela da matéria
-agrupando baralhos, notas, tarefas pendentes e sessões de foco,
-com templates de matéria completa num toque.
+"""Subjects and languages (phase 3): grouped list + subject screen
+grouping decks, notes, pending tasks and focus sessions,
+with full-subject templates in one tap.
 
-A mesma matéria (nome + cor fixa) costura tarefas, notas, baralhos
-e foco em todo o app.
+The same subject (name + fixed color) stitches tasks, notes, decks
+and focus across the whole app.
 """
 
 import flet as ft
@@ -88,7 +88,7 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
             page, f"a matéria “{materia['nome']}” (tarefas, notas e "
                   "baralhos continuam, só perdem a matéria)", excluir)
 
-    # ---------------------------------------------------------- lista
+    # ---------------------------------------------------------- list
     def _cartao_materia(materia):
         resumo = banco.resumo_materia(materia["id"])
         detalhes = (
@@ -177,7 +177,7 @@ def tela_materias(page, banco, atualizar, navegar=None, estado=None,
                 for m in arquivadas]))
         return controles
 
-    # ---------------------------------------------------------- detalhe
+    # ---------------------------------------------------------- detail
     def _vista_detalhe(materia):
         resumo = banco.resumo_materia(materia["id"])
         baralhos = banco.listar_baralhos(materia_id=materia["id"])

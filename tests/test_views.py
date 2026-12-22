@@ -1,8 +1,8 @@
-"""Regressão de UX/API: diálogos usam show_dialog/pop_dialog (Flet 1.1.4).
+"""UX/API regression: dialogs use show_dialog/pop_dialog (Flet 1.1.4).
 
-page.open/page.close não existem nesta versão e quebravam o APK ao
-criar nota/flashcard. Estes testes constroem todas as telas e exercitam
-notificação e confirmação de exclusão com uma página falsa.
+page.open/page.close do not exist in this version and broke the APK
+when creating a note/flashcard. These tests build every screen and
+exercise notification and delete confirmation with a fake page.
 """
 
 import pathlib

@@ -12,7 +12,7 @@
 </head>
 <body>
 <h1>Política de Privacidade — Meu Dia</h1>
-<p class="meta">Última atualização: 22 de dezembro de 2026 · Desenvolvedor: Suricatos Anônimos (Gilderlan)</p>
+<p class="meta">Última atualização: 22 de dezembro de 2026 · Desenvolvedor: Dev Orbit Tech</p>
 
 <p>O <strong>Meu Dia</strong> é um aplicativo de organização pessoal
 (tarefas, hábitos, estudos, agenda, humor e finanças pessoais) feito
@@ -22,9 +22,16 @@ de forma simples, o que acontece com os seus dados.</p>
 <h2>Dados que ficam no seu aparelho</h2>
 <p>Tudo o que você cadastra — tarefas, notas, flashcards, hábitos,
 objetivos, lançamentos financeiros, humor e configurações — é guardado
-num banco de dados local (SQLite) dentro do próprio aplicativo, no seu
-celular ou tablet. Nós não temos servidor, não recebemos esses dados e
-não conseguimos acessá-los.</p>
+num banco de dados local <strong>cifrado</strong> (AES-256-GCM) dentro do
+próprio aplicativo, no seu celular ou tablet, com a chave guardada no
+armazenamento seguro do Android. Você ainda pode ativar um PIN de
+abertura em Configurações → Privacidade e PIN: com ele, nem copiando
+os arquivos do aparelho dá para ler os dados sem o PIN (e sem o PIN
+não há recuperação — só apagar e recomeçar). Nós não temos servidor,
+não recebemos esses dados e não conseguimos acessá-los.</p>
+<p>Na primeira abertura o app mostra um resumo destes termos para
+aceite; a versão aceita e a data ficam guardadas só no aparelho, e o
+texto pode ser relido em Configurações → Termos de privacidade.</p>
 
 <h2>O que o app NÃO faz</h2>
 <ul>
@@ -42,7 +49,7 @@ não conseguimos acessá-los.</p>
   <li><strong>Assistente de IA (opcional):</strong> se você ativar e colar
   a sua própria chave do Gemini (Google) ou do GPT (OpenAI), o texto da
   conversa é enviado diretamente do seu aparelho para esse provedor,
-  usando a sua chave, que fica guardada só no banco local do app e nunca
+  usando a sua chave, que fica guardada cifrada só no aparelho e nunca
   entra no arquivo de backup. O uso segue a política de privacidade do
   provedor escolhido.</li>
 </ul>

@@ -19,6 +19,46 @@ from app.templates import TEMPLATES, aplicar_templates
 
 CHAVE_ONBOARDING = "onboarding_concluido"
 
+# Aceite dos termos de privacidade (primeira entrada): versão e data
+# ficam no banco cifrado; se a versão mudar, pede aceite de novo.
+# Não entra no backup: aparelho novo pede o aceite da pessoa.
+VERSAO_TERMOS = "1"
+CHAVE_TERMOS_VERSAO = "termos_aceitos_versao"
+CHAVE_TERMOS_EM = "termos_aceitos_em"
+
+TERMOS_RESUMO = [
+    ("Seus dados são seus",
+     "O Meu Dia não rouba, não vende e não compartilha suas "
+     "informações. Não há conta, não há servidor nosso, não há "
+     "anúncios nem rastreamento."),
+    ("Tudo fica neste aparelho",
+     "Tarefas, notas, finanças e o resto moram num banco cifrado "
+     "neste aparelho. Só saem daqui se você exportar um backup ou "
+     "compartilhar um arquivo por vontade própria."),
+    ("IA é opcional, com a sua chave",
+     "O assistente de IA só funciona se você colar a sua própria "
+     "chave (Gemini/GPT/Groq/Grok). Nesse caso, o texto que você "
+     "enviar no chat vai para o provedor que você escolheu — e a "
+     "chave fica cifrada aqui, nunca no backup."),
+    ("Clima sem localização",
+     "O clima usa a cidade que você digitar (Open-Meteo), sem GPS "
+     "e sem permissão de localização. Dá para desligar em "
+     "Configurações → Hoje e clima."),
+    ("Lembretes locais",
+     "Os avisos são agendados no próprio Android. Nada é enviado "
+     "para fora para te lembrar de uma tarefa."),
+]
+
+# Versão exibida no Sobre — manter igual ao `version` do pyproject.toml
+# (conferido em tests/test_cripto.py).
+VERSAO_APP = "0.7.0"
+DESENVOLVEDOR = "Dev Orbit Tech"
+URL_GITHUB = "https://github.com/suricatosanonimos/lifehub-flet"
+URL_INSTAGRAM = "https://www.instagram.com/suricatos_anonimos/"
+URL_LINKTREE = "https://linktr.ee/suricatosanonimos"
+URL_PRIVACIDADE = "https://suricatosanonimos.github.io/meu-dia-privacidade.html"
+URL_LICENCA = "https://github.com/suricatosanonimos/lifehub-flet/blob/main/LICENSE"
+
 # Teto do arquivo de backup importado: protege de arquivo gigante/
 # errado travar o aparelho ao ler e interpretar o JSON.
 LIMITE_BACKUP_BYTES = 50 * 1024 * 1024
@@ -235,10 +275,22 @@ def tela_configuracoes(page, banco, navegar) -> ft.Column:
                 cor=paleta.CORES_MATERIA[2],
                 on_click=lambda e: navegar("config_dados")),
             comp.item_lista(
+                "Privacidade e PIN",
+                "Banco cifrado no aparelho e bloqueio por PIN",
+                icone=ft.Icons.SHIELD_OUTLINED,
+                cor=paleta.CORES_MATERIA[2],
+                on_click=lambda e: navegar("config_privacidade")),
+            comp.item_lista(
                 "Permissões", "O que o app pede e por quê",
                 icone=ft.Icons.LOCK_OUTLINED,
                 cor=paleta.CORES_MATERIA[4],
                 on_click=lambda e: navegar("config_permissoes")),
+            comp.item_lista(
+                "Termos de privacidade",
+                "O que o app guarda e o seu aceite",
+                icone=ft.Icons.DESCRIPTION_OUTLINED,
+                cor=paleta.CORES_MATERIA[2],
+                on_click=lambda e: navegar("config_termos")),
             comp.item_lista(
                 "Sobre", "Meu Dia, GitHub e Instagram",
                 icone=ft.Icons.INFO_OUTLINED,
@@ -266,9 +318,9 @@ def tela_config_aparencia(page, banco, atualizar) -> ft.Column:
         ("sistema", "Seguir o sistema", ft.Icons.PHONE_ANDROID,
          "Claro de dia, escuro à noite — como o aparelho estiver."),
         ("claro", "Claro", ft.Icons.LIGHT_MODE,
-         "Fundo branco, acento azul. Bom em ambiente claro."),
-        ("escuro", "Escuro (VS Code Dark+)", ft.Icons.DARK_MODE,
-         "Fundo #1E1E1E, superfície #252526, acento #007ACC."),
+         "Fundo arejado, acento azul. Bom em ambiente claro."),
+        ("escuro", "Escuro", ft.Icons.DARK_MODE,
+         "Azul-ardósia profundo, suave para a noite."),
     ]
     itens = []
     for valor, rotulo, icone, detalhe in opcoes:
@@ -525,21 +577,35 @@ def tela_config_notificacoes(page, banco, atualizar, servico=None):
 
 
 def tela_config_ia(page, banco, atualizar) -> ft.Column:
-    provedor_inicial = banco.obter_config("ia_provedor", "gemini")
-    if provedor_inicial not in ia.MODELOS:
-        provedor_inicial = "gemini"
+    """IA e API: provedor, chave e modelo — cada provedor com os seus.
+
+    Trocar de provedor troca chave e modelo da tela (sem perder o que
+    foi digitado e ainda não salvo), porque a chave de um provedor
+    nunca serve no outro. "Testar conexão" salva o que está na tela
+    e faz uma chamada mínima de verdade, mostrando o resultado aqui
+    mesmo, em pt-BR — é assim que a pessoa descobre na hora se o
+    problema é chave, modelo, cota ou rede.
+    """
+    avisos_migracao = ia.migrar_configuracao(banco)
+    provedor_inicial = ia.normalizar_provedor(
+        banco.obter_config("ia_provedor", "gemini"))
+    # Rascunho por provedor: o que foi digitado e não salvo não some
+    # (nem vaza para outro provedor) ao trocar o seletor.
+    rascunhos = {}
+    estado = {"provedor": provedor_inicial, "testando": False}
+
     provedor = ft.Dropdown(
         label="Provedor de IA",
         value=provedor_inicial,
         border_radius=comp.RAIO, filled=True, expand=True,
         options=[
-            ft.DropdownOption(key="gemini", text="Gemini (Google)"),
-            ft.DropdownOption(key="gpt", text="GPT (OpenAI)"),
+            ft.DropdownOption(key=chave_prov, text=info["nome"])
+            for chave_prov, info in ia.PROVEDORES.items()
         ],
     )
     chave = comp.campo_texto(
         "Sua chave de IA (API key)",
-        value=banco.obter_config("ia_chave", ""),
+        value=ia.chave_configurada(banco, provedor_inicial),
         hint_text="Cole aqui a chave criada no site do provedor",
         password=True, can_reveal_password=True, expand=True)
     chave.prefix_icon = ft.Icons.KEY
@@ -551,27 +617,60 @@ def tela_config_ia(page, banco, atualizar) -> ft.Column:
     campo_modelo.prefix_icon = ft.Icons.SMART_TOY_OUTLINED
     texto_padrao = ft.Text("", size=12.5,
                            color=ft.Colors.ON_SURFACE_VARIANT)
+    texto_status = ft.Text(
+        "\n".join(avisos_migracao), size=13,
+        color=ft.Colors.ON_SURFACE_VARIANT,
+        visible=bool(avisos_migracao))
+    progresso = ft.ProgressBar(visible=False, bar_height=6,
+                               border_radius=6)
+    botao_testar = comp.botao_primario(
+        "Testar conexão", ft.Icons.WIFI_TETHERING, None)
+    botao_salvar = comp.botao_primario(
+        "Salvar configuração", ft.Icons.SAVE, None)
 
-    def mostrar_padrao():
-        atual = provedor.value or "gemini"
-        texto_padrao.value = (
-            f"Modelo padrão do app para este provedor: "
-            f"{ia.MODELOS.get(atual, '')}. Se o provedor aposentar o "
-            "modelo e a IA parar com erro de modelo não encontrado, "
-            "escreva aqui o nome novo indicado pelo provedor — não "
-            "precisa atualizar o app.")
-
-    def trocar_provedor(e):
-        atual = provedor.value or "gemini"
-        campo_modelo.value = banco.obter_config(
-            f"ia_modelo_{atual}", "")
-        campo_modelo.hint_text = f"Padrão atual: {ia.MODELOS.get(atual, '')}"
-        campo_modelo.error = None
-        mostrar_padrao()
+    def atualizar_tela():
         try:
             page.update()
         except Exception:
             pass
+
+    def mostrar_status(mensagem):
+        texto_status.value = mensagem
+        texto_status.visible = bool(mensagem)
+        atualizar_tela()
+
+    def mostrar_padrao():
+        atual = estado["provedor"]
+        info = ia.PROVEDORES[atual]
+        chave.label = f"Chave do {info['nome']} (API key)"
+        chave.hint_text = (
+            f"Cole a chave de {info['onde_criar']} "
+            f"(começa com {info['formato']})")
+        campo_modelo.hint_text = f"Padrão atual: {info['modelo']}"
+        texto_padrao.value = (
+            f"Modelo padrão do app para o {info['nome']}: "
+            f"{info['modelo']}. Se o provedor aposentar o modelo e a "
+            "IA parar com erro de modelo não encontrado, escreva aqui "
+            "o nome novo indicado pelo provedor — não precisa "
+            "atualizar o app. Cada provedor guarda a própria chave e "
+            "o próprio modelo neste aparelho.")
+
+    def trocar_provedor(e):
+        anterior = estado["provedor"]
+        rascunhos[anterior] = (chave.value or "", campo_modelo.value or "")
+        atual = ia.normalizar_provedor(provedor.value)
+        estado["provedor"] = atual
+        if atual in rascunhos:
+            chave.value, campo_modelo.value = rascunhos[atual]
+        else:
+            chave.value = ia.chave_configurada(banco, atual)
+            campo_modelo.value = banco.obter_config(
+                f"ia_modelo_{atual}", "")
+        chave.error = None
+        campo_modelo.error = None
+        mostrar_padrao()
+        mostrar_status("")
+        atualizar_tela()
 
     provedor.on_select = trocar_provedor
     mostrar_padrao()
@@ -579,29 +678,111 @@ def tela_config_ia(page, banco, atualizar) -> ft.Column:
     def usar_padrao(e):
         campo_modelo.value = ""
         campo_modelo.error = None
-        try:
-            page.update(campo_modelo)
-        except Exception:
-            pass
+        atualizar_tela()
 
-    def salvar(e):
-        atual = provedor.value or "gemini"
+    def salvar_interno():
+        """Salva o que está na tela. Devolve (provedor, chave, modelo,
+        avisos) ou None se o modelo digitado for inválido."""
+        atual = ia.normalizar_provedor(provedor.value)
+        estado["provedor"] = atual
         digitado = (campo_modelo.value or "").strip()
         try:
             modelo = ia.normalizar_modelo(atual, digitado)
         except ia.ErroIA as erro:
             comp.erro_campo(campo_modelo, str(erro))
             comp.notificar(page, str(erro), ft.Icons.ERROR_OUTLINE)
-            return
+            mostrar_status(str(erro))
+            return None
+        avisos = []
+        if digitado and ia.modelo_aposentado(atual, digitado):
+            avisos.append(
+                f"O modelo “{digitado}” foi aposentado pelo provedor; "
+                f"salvei usando o padrão {modelo}.")
+            campo_modelo.value = ""
+        limpa = ia.salvar_chave(banco, atual, chave.value or "")
+        chave.value = limpa  # mostra a chave já sem espaço/quebra
         banco.salvar_config("ia_provedor", atual)
-        banco.salvar_config("ia_chave", (chave.value or "").strip())
         # Igual ao padrão (ou vazio) grava vazio: assim, quando o app
         # atualizar o padrão, a pessoa acompanha sem mexer aqui.
         banco.salvar_config(
             f"ia_modelo_{atual}",
             "" if not digitado or modelo == ia.MODELOS.get(atual)
             else modelo)
-        comp.notificar(page, "Configuração salva neste aparelho.")
+        rascunhos[atual] = (limpa, campo_modelo.value or "")
+        aviso = ia.aviso_formato_chave(atual, limpa)
+        if aviso and limpa:
+            avisos.append(aviso)
+        return atual, limpa, modelo, avisos
+
+    def salvar(e):
+        resultado = salvar_interno()
+        if resultado is None:
+            return
+        _, limpa, _, avisos = resultado
+        if not limpa:
+            mostrar_status(
+                "Provedor e modelo salvos, mas falta colar a chave "
+                "para a IA funcionar.")
+            comp.notificar(page, "Falta colar a chave de IA.",
+                           ft.Icons.KEY)
+            return
+        mostrar_status("\n".join(avisos))
+        comp.notificar(
+            page,
+            "Configuração salva neste aparelho."
+            + (" Atenção ao aviso na tela." if avisos else ""),
+            ft.Icons.WARNING_AMBER_OUTLINED if avisos
+            else ft.Icons.CHECK_CIRCLE)
+
+    def testar(e):
+        if estado["testando"]:
+            return
+        resultado = salvar_interno()
+        if resultado is None:
+            return
+        atual, limpa, modelo, avisos = resultado
+        if not limpa:
+            aviso = ia.aviso_formato_chave(atual, limpa)
+            comp.erro_campo(chave, aviso)
+            mostrar_status(aviso)
+            comp.notificar(page, aviso, ft.Icons.KEY)
+            return
+        estado["testando"] = True
+        botao_testar.disabled = True
+        botao_salvar.disabled = True
+        progresso.visible = True
+        mostrar_status(
+            f"Testando conexão com o {ia.nome_provedor(atual)} "
+            f"(modelo {modelo})…")
+
+        def trabalho():
+            try:
+                mensagem = ia.testar_conexao(atual, limpa, modelo)
+                erro = None
+            except Exception as exc:  # ErroIA já vem em pt-BR
+                mensagem, erro = None, exc
+            estado["testando"] = False
+            botao_testar.disabled = False
+            botao_salvar.disabled = False
+            progresso.visible = False
+            if erro is None:
+                mostrar_status(
+                    "✅ " + mensagem
+                    + ("\n" + "\n".join(avisos) if avisos else ""))
+                comp.notificar(page, "Conexão com a IA funcionando!")
+            else:
+                mostrar_status(
+                    f"❌ Não conectou: {erro}"
+                    + ("\n" + "\n".join(avisos) if avisos else ""))
+                comp.notificar(page, "A IA não conectou. Veja o "
+                               "motivo na tela.",
+                               ft.Icons.ERROR_OUTLINE)
+            atualizar_tela()
+
+        threading.Thread(target=trabalho, daemon=True).start()
+
+    botao_salvar.on_click = salvar
+    botao_testar.on_click = testar
 
     return comp.tela([
         comp.cabecalho(ft.Icons.KEY, "IA e API",
@@ -609,9 +790,10 @@ def tela_config_ia(page, banco, atualizar) -> ft.Column:
         comp.cartao(ft.Column(controls=[
             ft.Text(
                 "“API key” é a sua chave pessoal de acesso à IA — como "
-                "uma senha do serviço, criada na sua conta do Google "
-                "(Gemini) ou da OpenAI (GPT). É com ela que o app fala "
-                "com a IA, e o uso é cobrado na sua conta do provedor.",
+                "uma senha do serviço, criada na sua conta do provedor "
+                "escolhido (Google AI Studio, OpenAI, Groq ou xAI). É "
+                "com ela que o app fala com a IA, e o uso é cobrado "
+                "na sua conta do provedor.",
                 size=13, color=ft.Colors.ON_SURFACE_VARIANT),
             ft.Row(controls=[provedor]),
             ft.Row(controls=[chave]),
@@ -622,8 +804,16 @@ def tela_config_ia(page, banco, atualizar) -> ft.Column:
                               on_click=usar_padrao),
             ], alignment=ft.MainAxisAlignment.END),
             texto_padrao,
-            comp.botao_primario("Salvar configuração", ft.Icons.SAVE,
-                                salvar),
+            progresso,
+            texto_status,
+            botao_testar,
+            ft.Text(
+                "“Testar conexão” salva o que está nesta tela e faz "
+                "uma chamada curtinha de verdade para o provedor, "
+                "mostrando aqui se funcionou ou qual é o problema "
+                "(chave, modelo, cota ou rede).",
+                size=12.5, color=ft.Colors.ON_SURFACE_VARIANT),
+            botao_salvar,
             ft.Text(
                 "A chave fica guardada só no banco local deste aparelho: "
                 "nunca vai para o código, para o repositório nem para o "
@@ -923,8 +1113,10 @@ def tela_config_permissoes(page, banco, navegar=None, servico=None):
          "Para o aparelho vibrar junto com o aviso, se você deixar "
          "ligado em Notificações.", ft.Icons.VIBRATION),
         ("Internet",
-         "Só para falar com a IA que você configurar (Gemini/GPT) com "
-         "a sua chave. Seus dados de estudo ficam no aparelho.",
+         "Só para o clima do dia e para falar com a IA que você "
+         "configurar (Gemini, GPT, Groq ou Grok) com a sua chave. "
+         "Seus dados ficam no aparelho, cifrados — nada é enviado "
+         "para servidor nosso (não temos servidor).",
          ft.Icons.WIFI_OUTLINED),
     ]
     controles = [
@@ -952,51 +1144,352 @@ def tela_config_permissoes(page, banco, navegar=None, servico=None):
     return comp.tela(controles, spacing=14)
 
 
+def _abrir_url(page, url):
+    """Abre URL externa via serviço UrlLauncher do Flet 1.1.4
+    (page.launch_url não existe nesta versão; botão com url= é o
+    outro caminho, usado nos botões do Sobre)."""
+    def ao_clicar(e):
+        try:
+            servico = getattr(page, "_meu_dia_url_launcher", None)
+            if servico is None:
+                servico = ft.UrlLauncher()
+                page._meu_dia_url_launcher = servico
+                servicos = getattr(page, "services", None)
+                if servicos is not None:
+                    servicos.append(servico)
+            page.run_task(servico.launch_url, url)
+        except Exception:
+            pass
+
+    return ao_clicar
+
+
 def tela_config_sobre(page, banco, atualizar=None) -> ft.Column:
+    """Sobre completo: versão, desenvolvedor, contatos, privacidade
+    e licença (MIT) — tudo clicável, sem letra miúda."""
+    def botao(rotulo, icone, url):
+        return ft.OutlinedButton(rotulo, icon=icone, height=50, url=url)
+
     return comp.tela([
-        comp.cabecalho(ft.Icons.INFO, "Sobre",
-                       "Meu Dia — sua vida de estudos organizada."),
+        comp.cabecalho(ft.Icons.WB_SUNNY, "Sobre",
+                       "Meu Dia — seu dia organizado, no seu aparelho.",
+                       cor=paleta.CORES_MATERIA[4]),
         comp.cartao(ft.Column(controls=[
-            ft.Text("Meu Dia 0.6.0", size=20, weight=ft.FontWeight.BOLD),
+            ft.Text(f"Meu Dia {VERSAO_APP}", size=20,
+                    weight=ft.FontWeight.BOLD),
             ft.Text("Tarefas, estudos, foco, objetivos e finanças num "
-                    "app só, com dados salvos neste aparelho. Feito por "
-                    "Suricatos Anônimos.",
+                    "app só, sem conta e sem nuvem: seus dados ficam "
+                    "cifrados neste aparelho.",
                     size=14, color=ft.Colors.ON_SURFACE_VARIANT),
-            ft.Row(controls=[
-                ft.OutlinedButton(
-                    "GitHub · suricatosanonimos", icon=ft.Icons.CODE,
-                    height=50,
-                    url="https://github.com/suricatosanonimos"),
-                ft.OutlinedButton(
-                    "Instagram · @suricatos_anonimos",
-                    icon=ft.Icons.CAMERA_ALT, height=50,
-                    url="https://www.instagram.com/suricatos_anonimos/"),
-            ], wrap=True, spacing=10, run_spacing=10),
-        ], spacing=12, tight=True)),
+            ft.Text(f"Desenvolvido por {DESENVOLVEDOR} · "
+                    "Suricatos Anônimos",
+                    size=14, weight=ft.FontWeight.W_600),
+        ], spacing=10, tight=True)),
+        comp.titulo_secao("Contatos e projeto"),
+        comp.lista_itens([
+            comp.item_lista(
+                "GitHub · código aberto",
+                "github.com/suricatosanonimos/lifehub-flet",
+                icone=ft.Icons.CODE, cor=paleta.CORES_MATERIA[0],
+                on_click=_abrir_url(page, URL_GITHUB)),
+            comp.item_lista(
+                "Instagram · @suricatos_anonimos",
+                "Novidades do Meu Dia e do Suricatos",
+                icone=ft.Icons.CAMERA_ALT, cor=paleta.CORES_MATERIA[1],
+                on_click=_abrir_url(page, URL_INSTAGRAM)),
+            comp.item_lista(
+                "Linktree · todos os links",
+                "linktr.ee/suricatosanonimos",
+                icone=ft.Icons.LINK, cor=paleta.CORES_MATERIA[2],
+                on_click=_abrir_url(page, URL_LINKTREE)),
+        ]),
+        comp.titulo_secao("Privacidade e licença"),
+        comp.lista_itens([
+            comp.item_lista(
+                "Política de privacidade",
+                "O que o app guarda (só no aparelho) e o que ele "
+                "nunca coleta",
+                icone=ft.Icons.SHIELD_OUTLINED,
+                cor=paleta.CORES_MATERIA[2],
+                on_click=_abrir_url(page, URL_PRIVACIDADE)),
+            comp.item_lista(
+                "Licença MIT",
+                f"© 2026 {DESENVOLVEDOR}. Código aberto: use, copie "
+                "e modifique mantendo o aviso de copyright.",
+                icone=ft.Icons.DESCRIPTION_OUTLINED,
+                cor=paleta.CORES_MATERIA[5],
+                on_click=_abrir_url(page, URL_LICENCA)),
+        ]),
+        ft.Row(controls=[
+            botao("GitHub · suricatosanonimos", ft.Icons.CODE, URL_GITHUB),
+            botao("Instagram · @suricatos_anonimos", ft.Icons.CAMERA_ALT,
+                  URL_INSTAGRAM),
+            botao("Linktree", ft.Icons.LINK, URL_LINKTREE),
+        ], wrap=True, spacing=10, run_spacing=10),
+    ], spacing=14)
+
+
+def tela_config_privacidade(page, banco, atualizar=None,
+                            estado=None) -> ft.Column:
+    """Privacidade: banco cifrado + bloqueio por PIN (ativar/trocar/
+    desativar). A lógica de chave vive em main.py/seguranca.py e chega
+    por estado.seguranca: {protegido, definir_pin(atual, novo|None)}.
+    Sem isso (testes/web antiga), a tela explica e não quebra."""
+    from app import seguranca
+
+    info = getattr(estado, "seguranca", None) or {}
+    protegido = bool(info.get("protegido"))
+    definir_pin = info.get("definir_pin")
+
+    campo_atual = comp.campo_texto(
+        "PIN atual", password=True, can_reveal_password=False,
+        keyboard_type=ft.KeyboardType.NUMBER, max_length=12, expand=True)
+    campo_novo = comp.campo_texto(
+        "Novo PIN (4 a 12 números)", password=True,
+        can_reveal_password=False, keyboard_type=ft.KeyboardType.NUMBER,
+        max_length=12, expand=True)
+    campo_confirma = comp.campo_texto(
+        "Repita o novo PIN", password=True, can_reveal_password=False,
+        keyboard_type=ft.KeyboardType.NUMBER, max_length=12, expand=True)
+    erro = ft.Text("", size=13, color=ft.Colors.ERROR)
+
+    def falhar(mensagem):
+        erro.value = mensagem
+        try:
+            erro.update()
+        except Exception:
+            pass
+
+    def aplicar(pin_novo, rotulo_sucesso):
+        if definir_pin is None:
+            falhar("Bloqueio por PIN indisponível nesta abertura do app.")
+            return
+        try:
+            definir_pin((campo_atual.value or "").strip()
+                        if protegido else None, pin_novo)
+        except Exception as exc:
+            falhar(str(exc) or "Não foi possível aplicar. Confira o PIN.")
+            return
+        comp.notificar(page, rotulo_sucesso, ft.Icons.SHIELD)
+        if atualizar:
+            atualizar()
+
+    def ativar_ou_trocar(e):
+        novo = (campo_novo.value or "").strip()
+        if novo != (campo_confirma.value or "").strip():
+            falhar("O novo PIN e a repetição não conferem.")
+            return
+        aplicar(novo, "PIN ativado. Na próxima abertura, o app pede "
+                      "o PIN." if not protegido else "PIN trocado.")
+
+    def desativar(e):
+        aplicar(None, "Bloqueio por PIN desativado.")
+
+    controles = [
+        comp.cabecalho(ft.Icons.SHIELD, "Privacidade e PIN",
+                       "Seus dados, só neste aparelho — e cifrados.",
+                       cor=paleta.CORES_MATERIA[2]),
+        comp.cartao(ft.Column(controls=[
+            ft.Text("Banco cifrado no aparelho", size=15,
+                    weight=ft.FontWeight.W_600),
+            ft.Text("Tarefas, notas, finanças e a chave da IA ficam num "
+                    "arquivo cifrado (AES-256-GCM) com uma chave que "
+                    "nasce e mora neste aparelho (armazenamento seguro "
+                    "do Android). Copiar o arquivo para outro lugar "
+                    "não revela nada. O backup que você exporta é um "
+                    "arquivo seu, sem a chave da IA — guarde-o bem.",
+                    size=13, color=ft.Colors.ON_SURFACE_VARIANT),
+        ], spacing=6, tight=True)),
+        comp.cartao(ft.Column(controls=[
+            ft.Text("Bloqueio por PIN: "
+                    + ("ativado" if protegido else "desativado"),
+                    size=15, weight=ft.FontWeight.W_600),
+            ft.Text("Com o PIN ativado, abrir o app exige o PIN e a "
+                    "chave do banco fica protegida por ele — nem com "
+                    "os arquivos do aparelho dá para ler os dados sem "
+                    "o PIN.",
+                    size=13, color=ft.Colors.ON_SURFACE_VARIANT),
+            ft.Text(seguranca.AVISO_PIN, size=13,
+                    color=ft.Colors.ERROR),
+        ], spacing=6, tight=True)),
+    ]
+    campos = []
+    if protegido:
+        campos.append(campo_atual)
+    campos += [campo_novo, campo_confirma, erro,
+               comp.botao_primario(
+                   "Trocar PIN" if protegido else "Ativar PIN",
+                   ft.Icons.LOCK, ativar_ou_trocar)]
+    if protegido:
+        campos.append(ft.OutlinedButton(
+            "Desativar PIN", icon=ft.Icons.LOCK_OPEN, height=50,
+            on_click=desativar))
+    controles.append(comp.cartao(ft.Column(
+        controls=campos, spacing=12, tight=True)))
+    return comp.tela(controles, spacing=14)
+
+
+def _itens_termos():
+    return comp.lista_itens([
+        comp.item_lista(titulo, detalhe, icone=ft.Icons.SHIELD_OUTLINED,
+                        cor=paleta.CORES_MATERIA[2], trailing=ft.Text(""))
+        for titulo, detalhe in TERMOS_RESUMO
+    ])
+
+
+def tela_aceite_termos(page, ao_aceitar) -> ft.Column:
+    """Primeira entrada: aceite dos termos de privacidade.
+
+    ao_aceitar(): chamado só com a caixinha marcada + botão — main
+    grava versão/data e segue para o app (onboarding depois).
+    """
+    estado = {"marcado": False}
+    erro = ft.Text("", size=13, color=ft.Colors.ERROR)
+
+    def alternar(e):
+        estado["marcado"] = bool(e.control.value)
+        erro.value = ""
+        try:
+            erro.update()
+        except Exception:
+            pass
+
+    def aceitar(e):
+        if not estado["marcado"]:
+            erro.value = "Marque a caixinha para continuar."
+            try:
+                erro.update()
+            except Exception:
+                pass
+            return
+        ao_aceitar()
+
+    return comp.tela([
+        ft.Container(height=8),
+        ft.Row(controls=[comp.selo(ft.Icons.SHIELD, paleta.PRIMARIA, 64)],
+               alignment=ft.MainAxisAlignment.CENTER),
+        ft.Text("Privacidade, sem letra miúda", size=25,
+                weight=ft.FontWeight.BOLD,
+                text_align=ft.TextAlign.CENTER),
+        ft.Text("Antes de começar, o combinado em linguagem simples:",
+                size=15, color=ft.Colors.ON_SURFACE_VARIANT,
+                text_align=ft.TextAlign.CENTER),
+        _itens_termos(),
+        ft.Row(controls=[
+            ft.Checkbox(value=False, on_change=alternar),
+            ft.Text("Li e aceito os termos de privacidade.",
+                    size=14, expand=True),
+        ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        erro,
+        comp.botao_primario("Aceitar e continuar",
+                            ft.Icons.ARROW_FORWARD, aceitar),
+        ft.Row(controls=[
+            ft.OutlinedButton("Ler a política completa",
+                              icon=ft.Icons.DESCRIPTION_OUTLINED,
+                              height=50, url=URL_PRIVACIDADE),
+        ], alignment=ft.MainAxisAlignment.CENTER, wrap=True),
+    ], spacing=14)
+
+
+def tela_termos(page, banco) -> ft.Column:
+    """Termos acessíveis depois (Configurações), com o aceite gravado."""
+    versao = banco.obter_config(CHAVE_TERMOS_VERSAO, "")
+    em = banco.obter_config(CHAVE_TERMOS_EM, "")
+    aceite = (f"Você aceitou a versão {versao} em {em[:10]}."
+              if versao and em else
+              "Aceite ainda não registrado neste aparelho.")
+    return comp.tela([
+        comp.cabecalho(ft.Icons.SHIELD, "Termos de privacidade",
+                       "O mesmo texto da primeira entrada.",
+                       cor=paleta.CORES_MATERIA[2]),
+        comp.cartao(ft.Column(controls=[
+            ft.Text(aceite, size=14, weight=ft.FontWeight.W_600),
+            ft.Text(f"Versão atual dos termos: {VERSAO_TERMOS}. "
+                    "Se ela mudar, o app pede um novo aceite.",
+                    size=13, color=ft.Colors.ON_SURFACE_VARIANT),
+        ], spacing=6, tight=True)),
+        _itens_termos(),
+        ft.Row(controls=[
+            ft.OutlinedButton("Política de privacidade completa",
+                              icon=ft.Icons.DESCRIPTION_OUTLINED,
+                              height=50, url=URL_PRIVACIDADE),
+        ], wrap=True, spacing=10),
     ], spacing=14)
 
 
 # --------------------------------------------------------------- onboarding
-_PASSOS = [
-    (ft.Icons.TODAY, "Bem-vindo ao Meu Dia",
-     "Hoje mostra o que importa agora: tarefas, revisões vencidas e "
-     "seu foco do dia. Sem cadastro, sem nuvem — tudo neste aparelho."),
-    (ft.Icons.SCHOOL, "Estude com revisão espaçada",
-     "Em Estudar ficam flashcards, Pomodoro, notas e matérias com cor "
-     "fixa. Em Vida: objetivos, hábitos, finanças e humor."),
-    (ft.Icons.NOTIFICATIONS, "Lembretes que chegam",
-     "Tarefas e compromissos podem avisar com som, mesmo com o app "
-     "fechado. Você controla tudo em Mais → Configurações."),
+# Tour da primeira abertura: boas-vindas, onde fica cada aba e o que
+# ela faz, lembretes/privacidade e templates opcionais. Pular a
+# qualquer hora; rever depois em Mais -> Ver apresentação.
+_ABAS_TOUR = [
+    (ft.Icons.TODAY, "Hoje",
+     "A primeira aba: o que importa agora — tarefas do dia, revisões "
+     "vencidas, clima e seu foco."),
+    (ft.Icons.CHECK_CIRCLE, "Tarefas",
+     "Segunda aba: listas, subtarefas, prioridades, prazos e "
+     "lembretes com som."),
+    (ft.Icons.SCHOOL, "Estudar",
+     "Terceira aba: flashcards com revisão espaçada, Pomodoro, notas "
+     "e matérias/idiomas com cor fixa."),
+    (ft.Icons.FAVORITE, "Vida",
+     "Quarta aba: objetivos, hábitos, finanças, humor, aniversários "
+     "e vencimentos."),
+    (ft.Icons.MORE_HORIZ, "Mais",
+     "Última aba: calendário, assistente de IA, busca e todas as "
+     "configurações (tema, PIN, backup)."),
 ]
+
+_PASSOS = [
+    (ft.Icons.WB_SUNNY, "Bem-vindo ao Meu Dia",
+     "Seu dia inteiro num app só — sem cadastro, sem nuvem e sem "
+     "assinatura. Tudo fica cifrado neste aparelho."),
+    (ft.Icons.EXPLORE, "Um passeio rápido pelas abas",
+     "São cinco abas embaixo (ou na lateral, no tablet deitado). "
+     "É aqui que cada coisa mora:"),
+    (ft.Icons.NOTIFICATIONS, "Lembretes e privacidade",
+     "Tarefas e compromissos avisam com som, mesmo com o app "
+     "fechado. E em Mais → Configurações → Privacidade e PIN você "
+     "pode trancar o app com um PIN."),
+    (ft.Icons.ROCKET_LAUNCH, "Pronto para começar",
+     "Se quiser, já começamos com alguns modelos prontos. Dá para "
+     "apagar tudo depois, sem compromisso."),
+]
+
+TOTAL_PASSOS_ONBOARDING = len(_PASSOS)
+
+
+def _barra_abas_tour() -> ft.Container:
+    """Miniatura da barra inferior, para a pessoa reconhecer as abas."""
+    return ft.Container(
+        padding=ft.Padding.symmetric(vertical=10, horizontal=8),
+        border_radius=paleta.RAIO,
+        bgcolor=ft.Colors.SURFACE_CONTAINER,
+        content=ft.Row(
+            controls=[
+                ft.Column(controls=[
+                    ft.Icon(icone, size=24,
+                            color=ft.Colors.PRIMARY if i == 0
+                            else ft.Colors.ON_SURFACE_VARIANT),
+                    ft.Text(rotulo, size=11,
+                            color=ft.Colors.PRIMARY if i == 0
+                            else ft.Colors.ON_SURFACE_VARIANT),
+                ], spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    tight=True, expand=True)
+                for i, (icone, rotulo, _detalhe) in enumerate(_ABAS_TOUR)
+            ],
+            spacing=0,
+        ),
+    )
 
 
 def tela_onboarding(page, banco, estado, ao_concluir) -> ft.Column:
-    """3 passos acolhedores, pular a qualquer hora, templates opcionais.
+    """Tour acolhedor em 4 passos, pular a qualquer hora.
 
     estado: EstadoApp (passo e templates escolhidos fora da tela).
-    ao_concluir(): chamado ao terminar/pular (main volta para Hoje).
+    ao_concluir(): chamado ao terminar/pular/avançar (main redesenha).
     """
-    passo = max(0, min(2, estado.onboarding_passo))
+    ultimo = TOTAL_PASSOS_ONBOARDING - 1
+    passo = max(0, min(ultimo, estado.onboarding_passo))
     icone, titulo, texto = _PASSOS[passo]
 
     def concluir(e=None):
@@ -1006,14 +1499,14 @@ def tela_onboarding(page, banco, estado, ao_concluir) -> ft.Column:
         ao_concluir()
 
     def avancar(e=None):
-        if passo >= 2:
+        if passo >= ultimo:
             concluir()
         else:
             estado.onboarding_passo = passo + 1
             ao_concluir()  # main redesenha a tela atual
 
     controles = [
-        ft.Container(height=24),
+        ft.Container(height=16),
         ft.Row(controls=[
             comp.selo(icone, paleta.PRIMARIA, 64),
         ], alignment=ft.MainAxisAlignment.CENTER),
@@ -1027,10 +1520,17 @@ def tela_onboarding(page, banco, estado, ao_concluir) -> ft.Column:
                 border_radius=5,
                 bgcolor=ft.Colors.PRIMARY if i == passo
                 else ft.Colors.SURFACE_CONTAINER_HIGH)
-            for i in range(3)
+            for i in range(TOTAL_PASSOS_ONBOARDING)
         ], alignment=ft.MainAxisAlignment.CENTER, spacing=8),
     ]
-    if passo == 2:
+    if passo == 1:
+        controles.append(_barra_abas_tour())
+        controles.append(comp.lista_itens([
+            comp.item_lista(rotulo, detalhe, icone=icone_aba,
+                            trailing=ft.Text(""))
+            for icone_aba, rotulo, detalhe in _ABAS_TOUR
+        ]))
+    if passo == ultimo:
         controles.append(comp.titulo_secao("Começar com (opcional)"))
         itens = []
         for chave, rotulo, detalhe in TEMPLATES:
@@ -1052,13 +1552,13 @@ def tela_onboarding(page, banco, estado, ao_concluir) -> ft.Column:
             ft.OutlinedButton(
                 "Siga @suricatos_anonimos no Instagram",
                 icon=ft.Icons.CAMERA_ALT, height=50,
-                url="https://www.instagram.com/suricatos_anonimos/"),
+                url=URL_INSTAGRAM),
         ], alignment=ft.MainAxisAlignment.CENTER, wrap=True))
     controles += [
         ft.Row(controls=[
             ft.TextButton("Pular", on_click=concluir, height=50),
             comp.botao_primario(
-                "Começar" if passo == 2 else "Continuar",
+                "Começar" if passo == ultimo else "Continuar",
                 ft.Icons.ARROW_FORWARD, avancar),
         ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
     ]

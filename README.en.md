@@ -11,7 +11,7 @@ cloud. Built with [Flet](https://flet.dev) (Python), optimized for
 **Android** phones and tablets (portrait and landscape), with a
 **VS Code Dark+**-style dark theme and a light theme. Data lives in a
 local **SQLite** database on the device; the optional AI key
-(Gemini/GPT) stays on the device and never enters backups.
+(Gemini/GPT/Groq/Grok) stays on the device and never enters backups.
 
 > Looking for a **task manager and habit tracker** with **SRS
 > flashcards**, a **Pomodoro timer**, **calendar**, **personal
@@ -62,7 +62,7 @@ rail in landscape/on tablets. The interface is in Brazilian Portuguese.
   income, expenses, budget), mood calendar, birthdays and expirations
   (medication, documents, warranties) with reminders.
 - **More** — day/week/month calendar with ICS import/export, AI
-  assistant (Gemini/GPT with your own key), and Settings in
+  assistant (Gemini, GPT, Groq or Grok with your own key; per-provider key/model and a **Test connection** button in settings), and Settings in
   sub-screens: Appearance, Today & weather, Notifications, AI & API,
   Data & backup, Permissions, About.
 - **Sound reminders** on Android, even with the app closed.

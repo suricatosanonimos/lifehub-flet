@@ -1,7 +1,7 @@
-"""Tela Hoje (fase 2): saudação/data, faixa da semana, tarefas de
-hoje/atrasadas, compromissos, hábitos com check, meta de foco,
-revisão de cartões vencidos, sequência, clima (Open-Meteo com cache)
-e atalhos. Responde "o que faço agora?" numa tela só.
+"""Today screen (phase 2): greeting/date, week strip, today's/overdue
+tasks, appointments, habits with check, focus goal, due-card
+review, streak, weather (Open-Meteo with cache) and shortcuts.
+Answers "what do I do now?" on a single screen.
 """
 
 import threading
@@ -35,16 +35,16 @@ def _cartao_clima(page, banco, navegar, atualizar, estado,
                     color=ft.Colors.ON_SURFACE_VARIANT),
         ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             padding=14, on_click=lambda e: navegar("config_hoje"))
-    # Atualiza em segundo plano uma vez por abertura do app; a tela
-    # mostra o cache enquanto isso (offline continua mostrando cache).
+    # Refresh in background once per app open; the screen
+    # shows the cache meanwhile (offline keeps showing cache).
     if cidade and not estado.get("clima_tentou"):
         estado["clima_tentou"] = True
 
         def buscar():
             try:
                 novo = clima.atualizar(banco)
-                # Só redesenha se a pessoa ainda estiver no Hoje e a
-                # sessão viva — nunca redesenha a tela errada.
+                # Only redraw if the person is still on Today and the
+                # session is alive — never redraw the wrong screen.
                 if novo and atualizar and \
                         (ainda_hoje is None or ainda_hoje()):
                     atualizar()
@@ -132,7 +132,7 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
     if cartao_clima:
         controles.append(cartao_clima)
 
-    # Faixa da semana
+    # Week strip
     semana = util.semana_de(hoje)
     dias_evento = {o["data"] for o in
                    banco.ocorrencias_entre(semana[0], semana[-1])}
@@ -173,7 +173,7 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
         ))
     controles.append(ft.Row(controls=celulas, spacing=6))
 
-    # Sequência + meta de foco + revisão
+    # Streak + focus goal + review
     controles.append(ft.ResponsiveRow(controls=[
         comp.cartao(ft.Row(controls=[
             ft.Icon(ft.Icons.LOCAL_FIRE_DEPARTMENT, color=tema.ACENTO,
@@ -218,10 +218,10 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
             on_click=lambda e: navegar("flashcards")),
     ], spacing=12, run_spacing=12))
 
-    # Estatísticas da semana (fase 3)
+    # Week statistics (phase 3)
     controles.append(estatisticas.cartao_semana(banco, navegar, page))
 
-    # Tarefas de hoje / atrasadas
+    # Today's / overdue tasks
     def linha_tarefa(tarefa, atrasada=False):
         def alternar(e, tid=tarefa["id"], titulo=tarefa["titulo"],
                      lembrete=tarefa["lembrete"]):
@@ -279,7 +279,7 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
             "adiantado ou focar um pouco?",
             "Revisar cartões", lambda e: navegar("flashcards")))
 
-    # Hábitos do dia
+    # Today's habits
     if habitos:
         controles.append(ft.Row(controls=[
             ft.Text("HÁBITOS DE HOJE", size=13, weight=ft.FontWeight.BOLD,
@@ -311,7 +311,7 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
                 trailing=comp.pontinho(habito["cor"], 14)))
         controles.append(comp.lista_itens(itens))
 
-    # Compromissos
+    # Appointments
     controles.append(ft.Row(controls=[
         ft.Text("COMPROMISSOS", size=13, weight=ft.FontWeight.BOLD,
                 color=ft.Colors.ON_SURFACE_VARIANT, expand=True),
@@ -356,7 +356,7 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
             lambda e: abrir_editor_evento(page, banco, None, atualizar,
                                           servico, dia_padrao=hoje)))
 
-    # Avisos próximos (aniversários/vencimentos)
+    # Upcoming notices (birthdays/due dates)
     avisos = []
     for item in aniversarios:
         avisos.append((
@@ -377,7 +377,7 @@ def tela_hoje(page, banco, navegar, atualizar=None, servico=None,
             for icone, cor, titulo, detalhe, rota in avisos
         ]))
 
-    # Atalhos
+    # Shortcuts
     controles.append(comp.titulo_secao("Atalhos"))
     controles.append(ft.Row(controls=[
         comp.botao_primario(

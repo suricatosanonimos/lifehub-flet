@@ -1,27 +1,59 @@
 [project]
 name = "meu-dia"
-version = "0.6.0"
-description = "Meu Dia: aplicativo de tarefas, hábitos, flashcards, Pomodoro, agenda, humor e finanças pessoais em Flet (Python), offline, com SQLite local."
+version = "0.7.0"
+description = "Meu Dia: aplicativo de tarefas, hábitos, flashcards, Pomodoro, agenda, humor e finanças pessoais em Flet (Python), offline, com banco local cifrado."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "flet==1.1.4",
     "flet-notifications==1.1.4",
     "flet-audio==1.1.4",
+    "flet-secure-storage==1.1.4",
 ]
 
 [tool.flet]
 org = "br.com.suricatosanonimos"
 product = "Meu Dia"
-company = "Suricatos Anônimos"
-copyright = "Copyright (C) 2026 by Suricatos Anônimos"
+company = "Dev Orbit Tech"
+copyright = "Copyright (C) 2026 Dev Orbit Tech"
 
 [tool.flet.app]
 path = "src"
 
-# Lembretes no horário cravado (fim do Pomodoro, hora da prova).
-# POST_NOTIFICATIONS/VIBRATE/RECEIVE_BOOT_COMPLETED já vêm da extensão
-# flet-notifications; esta é a concessão extra que o usuário libera
-# nas configurações do Android (sem ela, o aviso pode atrasar minutos).
+# Splash do sistema na cor do fundo do tema (claro/escuro): a abertura
+# nunca é tela branca; dentro do app, a animação "meio-dia" continua.
+# Chaves conferidas no flet_cli 1.1.4 (_resolve_splash).
+[tool.flet.splash]
+color = "#F6F7FB"
+dark_color = "#14161C"
+
+# Permissões Android MÍNIMAS e explícitas (justificativa completa em
+# docs/play-store/permissoes.md). Só estas cinco; qualquer outra que
+# uma extensão tente acrescentar é removida com false abaixo.
+# - INTERNET: clima (Open-Meteo) e IA com a chave do usuário.
+# - POST_NOTIFICATIONS: lembretes com som (Android 13+ pede ao usuário).
+# - VIBRATE: vibrar junto com o lembrete, se o usuário deixar ligado.
+# - RECEIVE_BOOT_COMPLETED: lembretes sobrevivem a reiniciar o aparelho.
+# - SCHEDULE_EXACT_ALARM: lembrete no horário cravado; é concessão que
+#   o usuário libera nas configurações (sem ela, pode atrasar minutos).
+# Sem localização, câmera, microfone, contatos ou armazenamento amplo:
+# backup usa o seletor de arquivos do sistema, sem permissão.
 [tool.flet.android.permission]
+"android.permission.INTERNET" = true
+"android.permission.POST_NOTIFICATIONS" = true
+"android.permission.VIBRATE" = true
+"android.permission.RECEIVE_BOOT_COMPLETED" = true
 "android.permission.SCHEDULE_EXACT_ALARM" = true
+"android.permission.ACCESS_FINE_LOCATION" = false
+"android.permission.ACCESS_COARSE_LOCATION" = false
+"android.permission.ACCESS_BACKGROUND_LOCATION" = false
+"android.permission.CAMERA" = false
+"android.permission.RECORD_AUDIO" = false
+"android.permission.READ_CONTACTS" = false
+"android.permission.READ_EXTERNAL_STORAGE" = false
+"android.permission.WRITE_EXTERNAL_STORAGE" = false
+"android.permission.READ_MEDIA_IMAGES" = false
+"android.permission.READ_MEDIA_VIDEO" = false
+"android.permission.READ_MEDIA_AUDIO" = false
+"android.permission.SYSTEM_ALERT_WINDOW" = false
+"android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" = false

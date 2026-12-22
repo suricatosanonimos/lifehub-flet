@@ -1,9 +1,8 @@
-"""Estatísticas simples da semana (Hoje e Vida).
+"""Simple week statistics (Today and Life).
 
-Números derivados do histórico real (tarefas concluídas, sessões de
-foco, revisões de cartões, registros de hábitos) — sem pontos que
-dessincroniza. Barras de foco por dia com Container, sem biblioteca
-de gráfico.
+Numbers derived from real history (completed tasks, focus
+sessions, card reviews, habit records) — no points that drift
+out of sync. Focus bars per day with Container, no chart library.
 """
 
 import flet as ft
@@ -24,7 +23,7 @@ def _numero(icone, cor, valor, rotulo):
 
 
 def cartao_semana(banco, navegar=None, page=None) -> ft.Card:
-    """Resumo dos últimos 7 dias + barras de foco/dia."""
+    """Last-7-days summary + focus bars/day."""
     stats = banco.estatisticas_semana()
     maximo = max([d["foco_minutos"] for d in stats["por_dia"]] + [1])
     barras = []

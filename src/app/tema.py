@@ -1,16 +1,19 @@
-"""Tema e identidade visual do Meu Dia — VS Code Dark+ (escuro) e claro coerente.
+"""Tema e identidade visual do Meu Dia — amanhecer calmo, claro e escuro.
 
 Preferência (claro/escuro/sistema) salva na tabela `config` do SQLite,
 chave "tema". Os tokens abaixo são a ÚNICA fonte de cores do app:
 nenhuma tela deve usar hex solto; use `TOKENS_ESCURO`/`TOKENS_CLARO`,
 as constantes semânticas ou `ft.Colors.*` (que o ColorScheme alimenta).
 
-Escuro = VS Code Dark+ exato:
-  fundo #1E1E1E · superfície #252526 · elevada #2D2D30 · campo #3C3C3C
-  texto #D4D4D4 · secundário #9D9D9D · acento #007ACC · azul-texto #3794FF
-  seleção #264F78 · borda 1px, raio 12, sem sombra (separação por borda).
-Claro = mesma estrutura (VS Code Light): fundo #FFFFFF, superfície #F3F3F3,
-texto #1E1E1E, acento #0078D4.
+Paleta "meio-dia": azul-ardósia profundo com acento azul vivo e
+âmbar de sol (o mesmo do ícone/splash). Escuro suave (não é preto
+puro nem cinza de editor): fundo #14161C · superfície #1D2029 ·
+elevada #262B38 · texto #E9EBF4 · secundário #A9B0C4 · acento
+#2F5FE8 · azul-texto #93B4FF. Claro arejado: fundo #F6F7FB ·
+superfície #FFFFFF · texto #1B1F2A · acento #2456C8.
+Todos os pares texto/fundo, texto/superfície, sobre_acento/acento e
+sobre_selecao/seleção passam em WCAG AA (>= 4,5:1) — conferido em
+tests/test_revisor_ui.py. Separação por borda 1px, raio 12, sem sombra.
 """
 
 CHAVE = "tema"
@@ -32,43 +35,43 @@ def normalizar(valor: str | None) -> str:
 
 # ------------------------------------------------------------------ tokens
 TOKENS_ESCURO = {
-    "fundo": "#1E1E1E",
-    "superficie": "#252526",
-    "superficie_elevada": "#2D2D30",
-    "superficie_baixa": "#1E1E1E",
-    "campo": "#3C3C3C",
-    "texto": "#D4D4D4",
-    "texto_secundario": "#9D9D9D",
-    "acento": "#007ACC",
-    "acento_texto": "#3794FF",
+    "fundo": "#14161C",
+    "superficie": "#1D2029",
+    "superficie_elevada": "#262B38",
+    "superficie_baixa": "#14161C",
+    "campo": "#232733",
+    "texto": "#E9EBF4",
+    "texto_secundario": "#A9B0C4",
+    "acento": "#2F5FE8",
+    "acento_texto": "#93B4FF",
     "sobre_acento": "#FFFFFF",
-    "selecao": "#264F78",
-    "sobre_selecao": "#FFFFFF",
-    "borda": "#3E3E42",
-    "borda_suave": "#2D2D2D",
-    "sucesso": "#4EC9B0",
-    "erro": "#F48771",
-    "aviso": "#DCDCAA",
-    "laranja": "#CE9178",
+    "selecao": "#27395F",
+    "sobre_selecao": "#E9EBF4",
+    "borda": "#343B4D",
+    "borda_suave": "#262B38",
+    "sucesso": "#3ECF9B",
+    "erro": "#FF8A7A",
+    "aviso": "#F2C14E",
+    "laranja": "#F0A35E",
 }
 
 TOKENS_CLARO = {
-    "fundo": "#FFFFFF",
-    "superficie": "#F3F3F3",
-    "superficie_elevada": "#E8E8E8",
-    "superficie_baixa": "#FFFFFF",
-    "campo": "#FFFFFF",
-    "texto": "#1E1E1E",
-    "texto_secundario": "#616161",
-    "acento": "#0078D4",
-    "acento_texto": "#006AB1",
+    "fundo": "#F6F7FB",
+    "superficie": "#FFFFFF",
+    "superficie_elevada": "#EDF0F7",
+    "superficie_baixa": "#F6F7FB",
+    "campo": "#F1F3F9",
+    "texto": "#1B1F2A",
+    "texto_secundario": "#4C5468",
+    "acento": "#2456C8",
+    "acento_texto": "#1D4FB8",
     "sobre_acento": "#FFFFFF",
-    "selecao": "#CCE5FF",
-    "sobre_selecao": "#1E1E1E",
-    "borda": "#CECECE",
-    "borda_suave": "#E5E5E5",
-    "sucesso": "#0F6B4A",
-    "erro": "#C72E0F",
+    "selecao": "#DCE6FF",
+    "sobre_selecao": "#1B1F2A",
+    "borda": "#C9D1E0",
+    "borda_suave": "#E3E8F2",
+    "sucesso": "#0C6B4A",
+    "erro": "#B3261E",
     "aviso": "#7A5C00",
     "laranja": "#96501F",
 }
@@ -145,6 +148,10 @@ def cor_texto(cor, page=None, escuro: bool | None = None) -> str:
     return cor
 
 
+# Fundo da splash (build) = fundo de cada tema: sem tela branca.
+COR_SPLASH_CLARO = TOKENS_CLARO["fundo"]
+COR_SPLASH_ESCURO = TOKENS_ESCURO["fundo"]
+
 RAIO = 12
 RAIO_PEQUENO = 8
 
@@ -161,7 +168,7 @@ VERMELHO = "error"
 
 
 def construir_tema(escuro: bool):
-    """Tema Material 3 do Meu Dia a partir dos tokens Dark+/claro."""
+    """Tema Material 3 do Meu Dia a partir dos tokens claro/escuro."""
     import flet as ft
 
     t = tokens(escuro)
@@ -169,15 +176,15 @@ def construir_tema(escuro: bool):
         primary=t["acento"], on_primary=t["sobre_acento"],
         primary_container=t["selecao"], on_primary_container=t["sobre_selecao"],
         secondary=t["acento_texto"],
-        on_secondary="#1E1E1E" if escuro else "#FFFFFF",
+        on_secondary=t["fundo"] if escuro else "#FFFFFF",
         secondary_container=t["selecao"],
         on_secondary_container=t["sobre_selecao"],
         tertiary=t["sucesso"],
-        on_tertiary="#1E1E1E" if escuro else "#FFFFFF",
+        on_tertiary=t["fundo"] if escuro else "#FFFFFF",
         tertiary_fixed=t["laranja"],
-        on_tertiary_fixed="#1E1E1E" if escuro else "#FFFFFF",
+        on_tertiary_fixed=t["fundo"] if escuro else "#FFFFFF",
         primary_fixed=t["acento_texto"],
-        on_primary_fixed="#1E1E1E" if escuro else "#FFFFFF",
+        on_primary_fixed=t["fundo"] if escuro else "#FFFFFF",
         tertiary_container=t["superficie_elevada"],
         on_tertiary_container=t["texto"],
         surface=t["fundo"], on_surface=t["texto"],
@@ -191,7 +198,7 @@ def construir_tema(escuro: bool):
         surface_dim=t["fundo"],
         outline=t["borda"], outline_variant=t["borda_suave"],
         error=t["erro"],
-        on_error="#1E1E1E" if escuro else "#FFFFFF",
+        on_error=t["fundo"] if escuro else "#FFFFFF",
         error_container=t["superficie_elevada"],
         on_error_container=t["erro"],
         inverse_surface=t["texto"], on_inverse_surface=t["fundo"],

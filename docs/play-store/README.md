@@ -13,7 +13,10 @@ Falta só o que é do Gilderlan (lista no fim).
 - `privacidade.html` — política de privacidade (publicada também no portal:
   https://suricatosanonimos.github.io/meu-dia-privacidade.html — é essa a
   URL para colar na ficha).
-- `icone-512.png` — ícone da ficha (512×512).
+- `icone-512.png` — ícone da ficha (512×512); `icone-1024.png` é o
+  mestre, `icone-appgallery-216.png`/`icone-192/144/96.png` são os
+  derivados AppGallery/Huawei. Vetor em `src/assets/icon.svg`.
+- `permissoes.md` — permissões Android mínimas e justificadas.
 - `grafico-destaque-1024x500.png` — gráfico de destaque (1024×500).
 - Capturas: usar as de `docs/screenshots/` (1200×1920, dentro do padrão
   da Play: 320–3840 px, proporção até 2:1). Mínimo 2; temos 5.
@@ -32,7 +35,7 @@ enviar ao Play Console.
   ago/2026. O template Flutter atual do Flet 1.1.4 mira a API recente;
   confira o `targetSdk` no log da primeira execução do workflow — se
   vier abaixo de 36, atualizar o Flet/template antes de enviar.
-- **Versão:** `version` do `pyproject.toml` (0.6.0) + `--build-number`
+- **Versão:** `version` do `pyproject.toml` (0.7.0) + `--build-number`
   automático pelo número da execução.
 
 ### Chave de upload (só o Gilderlan faz, uma vez)

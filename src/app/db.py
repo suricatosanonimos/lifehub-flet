@@ -12,17 +12,44 @@ finanças, humor, aniversários, vencimentos (medicamentos/documentos),
 notas (tags/fixada/matéria/template), baralhos+flashcards com SRS,
 sessões de foco e config. A API é por entidade, testável sem interface,
 e os métodos antigos mantêm a mesma assinatura.
+
+Criptografia em repouso: com `chave` (32 bytes, ver app/cripto.py e
+main.py), o banco vive em memória e só encosta no disco cifrado com
+AES-256-GCM (`lifehub.db.enc`): abre desserializando o envelope,
+grava um retrato cifrado novo após cada escrita (coalescido em
+thread de fundo, atômico via tmp+replace+fsync). Texto claro nunca
+vai para o disco. Banco antigo em claro migra na primeira abertura
+com chave: backup temporário, verificação por leitura de volta e
+só então o claro é apagado; qualquer falha deixa o banco antigo
+intacto (rollback) e levanta o erro. Sem chave (dev/testes), o
+comportamento é o de sempre: arquivo SQLite comum.
 """
 
 import calendar as _calendar
 import math
 import os
+import shutil
 import sqlite3
 import threading
+import zlib
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
+from app import cripto
+from app.cache import CacheTTL
+
 VERSAO_ESQUEMA = 4
+
+# Configs que são segredo: gravadas cifradas (envelope próprio) mesmo
+# dentro do banco já cifrado — defesa em profundidade para a API key.
+CHAVES_SECRETAS = frozenset({
+    "ia_chave",  # gaveta antiga (migrada por app/ia.py)
+    "ia_chave_gemini", "ia_chave_gpt", "ia_chave_groq",
+    "ia_chave_grok",
+})
+
+# Espera para coalescer gravações seguidas num retrato cifrado só.
+_ATRASO_PERSISTENCIA = 0.25
 
 # Quantas ocorrências futuras de cada lembrete recorrente são
 # agendadas de uma vez (notificação nativa não se reagenda sozinha;
@@ -140,29 +167,255 @@ class Banco:
     TIPOS_TRANSACAO = ("receita", "despesa", "transferencia")
     TIPOS_VENCIMENTO = ("medicamento", "documento", "item", "outro")
 
-    def __init__(self, caminho: str | None = None):
+    def __init__(self, caminho: str | None = None,
+                 chave: bytes | None = None):
         self.caminho = caminho or caminho_banco()
-        self.conexao = sqlite3.connect(self.caminho, check_same_thread=False)
-        self.conexao.row_factory = sqlite3.Row
+        self.caminho_cifrado = self.caminho + ".enc"
+        # Chave só faz sentido com arquivo de verdade (não :memory:).
+        self._chave = chave if (chave and self.caminho != ":memory:") \
+            else None
         # Uma conexão compartilhada (UI + threads): lock em toda operação.
         self._lock = threading.RLock()
         self._profundidade_transacao = 0
+        self._persist_lock = threading.Lock()
+        self._geracao = 0          # escritas confirmadas
+        self._geracao_gravada = 0  # última geração já no disco cifrado
+        self._timer_persistencia = None
+        self._erro_persistencia = None
+        self._fechado = False
+        # Listas frequentes em memória (TTL curto); toda escrita
+        # limpa (ver _apos_commit). Nunca vai para o disco.
+        self._cache = CacheTTL()
+        if self._chave:
+            self.conexao = self._abrir_cifrado()
+        else:
+            self.conexao = sqlite3.connect(
+                self.caminho, check_same_thread=False)
+        self.conexao.row_factory = sqlite3.Row
         with self._lock:
             self.conexao.execute("PRAGMA foreign_keys = ON")
+            if not self._chave:
+                try:
+                    self.conexao.execute("PRAGMA journal_mode = WAL")
+                except sqlite3.Error:
+                    pass  # ex.: banco em memória
+            esquema_mudou = self._migrar()
+            segredo_mudou = self._migrar_segredos()
+        if self._chave and (esquema_mudou or segredo_mudou
+                            or not os.path.exists(self.caminho_cifrado)):
+            # Envelope no disco já na abertura quando algo mudou
+            # (banco novo, migração de esquema ou de segredo); abertura
+            # comum não regrava nada.
+            self._geracao += 1
+            self.sincronizar()
+
+    @property
+    def cifrado(self) -> bool:
+        return self._chave is not None
+
+    # ------------------------------------------- abertura/migração cifrada
+    def _abrir_cifrado(self):
+        """Conexão em memória a partir do envelope, migrando se preciso.
+
+        Chave errada/arquivo adulterado: ErroCriptografia, sem tocar
+        em nenhum arquivo. Claro residual de uma migração interrompida
+        (crash entre gravar o envelope e apagar o claro) é removido
+        depois que o envelope abre e confere.
+        """
+        if os.path.exists(self.caminho_cifrado):
+            with open(self.caminho_cifrado, "rb") as arquivo:
+                envelope = arquivo.read()
+            dados = self._desempacotar(cripto.decifrar_bytes(
+                self._chave, envelope, cripto.CONTEXTO_BANCO))
+            conexao = self._desserializar(dados)
+            self._limpar_residuos_claros()
+            return conexao
+        if os.path.exists(self.caminho):
+            return self._migrar_para_cifrado()
+        return sqlite3.connect(":memory:", check_same_thread=False)
+
+    @staticmethod
+    def _empacotar(dados: bytes) -> bytes:
+        # O retrato SQLite é majoritariamente zeros (páginas vazias):
+        # comprimir antes de cifrar corta ~10x o custo da cifra pura.
+        return zlib.compress(dados, 6)
+
+    @staticmethod
+    def _desempacotar(dados: bytes) -> bytes:
+        try:
+            return zlib.decompress(dados)
+        except zlib.error as erro:
+            raise cripto.ErroCriptografia(
+                "Banco cifrado corrompido.") from erro
+
+    @staticmethod
+    def _desserializar(dados: bytes):
+        conexao = sqlite3.connect(":memory:", check_same_thread=False)
+        try:
+            conexao.deserialize(dados)
+            resultado = conexao.execute(
+                "PRAGMA integrity_check").fetchone()
+            if not resultado or resultado[0] != "ok":
+                raise cripto.ErroCriptografia(
+                    "Banco cifrado abriu, mas falhou na verificação "
+                    "de integridade.")
+        except BaseException:
+            conexao.close()
+            raise
+        return conexao
+
+    def _limpar_residuos_claros(self):
+        for residuo in (self.caminho, self.caminho + "-wal",
+                        self.caminho + "-shm",
+                        self.caminho + ".bak-antes-cripto"):
             try:
-                self.conexao.execute("PRAGMA journal_mode = WAL")
-            except sqlite3.Error:
-                pass  # ex.: banco em memória
-            self._migrar()
+                os.remove(residuo)
+            except OSError:
+                pass
+
+    def _migrar_para_cifrado(self):
+        """Banco antigo em claro -> envelope cifrado, com rollback.
+
+        Backup temporário (0600) -> retrato -> envelope gravado e
+        conferido por leitura de volta (decifra e compara) -> só
+        então claro e backup são apagados. Qualquer falha apaga o
+        envelope parcial, mantém claro+backup e levanta o erro:
+        na próxima abertura tenta de novo do mesmo ponto.
+        """
+        backup = self.caminho + ".bak-antes-cripto"
+        temporario = self.caminho_cifrado + ".tmp"
+        try:
+            antiga = sqlite3.connect(self.caminho,
+                                     check_same_thread=False)
+            try:
+                antiga.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                # Retrato em modo WAL não desserializa em memória;
+                # DELETE grava o cabeçalho compatível.
+                antiga.execute("PRAGMA journal_mode = DELETE")
+                dados = antiga.serialize()
+            finally:
+                antiga.close()
+            if not os.path.exists(backup):
+                shutil.copyfile(self.caminho, backup)
+                try:
+                    os.chmod(backup, 0o600)
+                except OSError:
+                    pass
+            envelope = cripto.cifrar_bytes(
+                self._chave, self._empacotar(dados), cripto.CONTEXTO_BANCO)
+            self._gravar_atomico(self.caminho_cifrado, envelope)
+            with open(self.caminho_cifrado, "rb") as arquivo:
+                conferido = self._desempacotar(cripto.decifrar_bytes(
+                    self._chave, arquivo.read(), cripto.CONTEXTO_BANCO))
+            if conferido != dados:
+                raise cripto.ErroCriptografia(
+                    "A migração para o banco cifrado não conferiu; "
+                    "o banco antigo foi mantido.")
+            conexao = self._desserializar(dados)
+        except BaseException:
+            for parcial in (temporario, self.caminho_cifrado):
+                try:
+                    os.remove(parcial)
+                except OSError:
+                    pass
+            raise
+        self._limpar_residuos_claros()
+        return conexao
+
+    @staticmethod
+    def _gravar_atomico(caminho: str, dados: bytes):
+        """tmp 0600 + fsync + replace + fsync da pasta: ou o arquivo
+        novo inteiro, ou o antigo — nunca metade."""
+        temporario = caminho + ".tmp"
+        fd = os.open(temporario, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                     0o600)
+        try:
+            os.write(fd, dados)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporario, caminho)
+        try:
+            os.chmod(caminho, 0o600)
+        except OSError:
+            pass
+        try:
+            fd_pasta = os.open(os.path.dirname(
+                os.path.abspath(caminho)), os.O_RDONLY)
+            try:
+                os.fsync(fd_pasta)
+            finally:
+                os.close(fd_pasta)
+        except OSError:
+            pass  # nem toda plataforma deixa fsync em pasta
+
+    # ------------------------------------------------ persistência cifrada
+    def _apos_commit(self):
+        """Após uma escrita: invalida o cache de listas e agenda o
+        retrato cifrado (coalescido)."""
+        self._cache.invalidar()
+        if not self._chave or self._fechado:
+            return
+        with self._lock:
+            self._geracao += 1
+            if self._timer_persistencia is not None:
+                self._timer_persistencia.cancel()
+            timer = threading.Timer(_ATRASO_PERSISTENCIA,
+                                    self._persistir_em_fundo)
+            timer.daemon = True
+            self._timer_persistencia = timer
+            timer.start()
+
+    def _persistir_em_fundo(self):
+        try:
+            self.sincronizar()
+        except Exception as erro:  # fica sujo; próxima escrita/fechar tenta
+            self._erro_persistencia = erro
+
+    def sincronizar(self):
+        """Grava agora o retrato cifrado, se houver escrita pendente."""
+        if not self._chave:
+            return
+        with self._persist_lock:
+            with self._lock:
+                if self._geracao == self._geracao_gravada:
+                    return
+                geracao = self._geracao
+                dados = self.conexao.serialize()
+            envelope = cripto.cifrar_bytes(
+                self._chave, self._empacotar(dados), cripto.CONTEXTO_BANCO)
+            self._gravar_atomico(self.caminho_cifrado, envelope)
+            with self._lock:
+                self._geracao_gravada = max(self._geracao_gravada, geracao)
+            self._erro_persistencia = None
+
+    def _migrar_segredos(self) -> bool:
+        """API key antiga em claro -> envelope próprio, na abertura."""
+        if not self._chave:
+            return False
+        mudou = False
+        for chave_config in CHAVES_SECRETAS:
+            linha = self.conexao.execute(
+                "SELECT valor FROM config WHERE chave = ?",
+                (chave_config,)).fetchone()
+            if linha and linha[0] and not linha[0].startswith(
+                    cripto.PREFIXO_SEGREDO):
+                self.conexao.execute(
+                    "UPDATE config SET valor = ? WHERE chave = ?",
+                    (cripto.cifrar_segredo(self._chave, linha[0]),
+                     chave_config))
+                mudou = True
+        self.conexao.commit()
+        return mudou
 
     # ---------------------------------------------------------- migração
     def _versao(self) -> int:
         return self.conexao.execute("PRAGMA user_version").fetchone()[0]
 
-    def _migrar(self):
+    def _migrar(self) -> bool:
         versao = self._versao()
         if versao >= VERSAO_ESQUEMA:
-            return
+            return False
         # Transacional: ou migra tudo, ou o banco antigo fica intacto.
         try:
             self.conexao.execute("BEGIN")
@@ -176,6 +429,7 @@ class Banco:
                 self._migracao_v4()
             self.conexao.execute(f"PRAGMA user_version = {VERSAO_ESQUEMA}")
             self.conexao.commit()
+            return True
         except Exception:
             self.conexao.rollback()
             raise
@@ -595,6 +849,7 @@ class Banco:
             self._profundidade_transacao = nivel
             if savepoint is None:
                 self.conexao.commit()
+                self._apos_commit()
             else:
                 self.conexao.execute(f"RELEASE SAVEPOINT {savepoint}")
 
@@ -603,6 +858,7 @@ class Banco:
             cur = self.conexao.execute(sql, params)
             if self._profundidade_transacao == 0:
                 self.conexao.commit()
+                self._apos_commit()
             return cur
 
     def _consultar(self, sql: str, params=()):
@@ -615,7 +871,28 @@ class Banco:
 
     def fechar(self):
         with self._lock:
-            self.conexao.close()
+            if self._fechado:
+                return
+            self._fechado = True
+            if self._timer_persistencia is not None:
+                self._timer_persistencia.cancel()
+                self._timer_persistencia = None
+        # Fora do _lock: sincronizar pega _persist_lock e depois
+        # _lock; segurar _lock aqui travaria com a thread de fundo.
+        try:
+            self.sincronizar()  # retrato final antes de fechar
+        finally:
+            with self._lock:
+                self.conexao.close()
+
+    def _lista_cacheada(self, chave, produtor):
+        """Lista frequente com TTL de 30s, invalidada a cada escrita.
+        Dentro de transação não cacheia (rollback não pode deixar
+        lista fantasma). Devolve cópia rasa: quem chama pode ordenar
+        ou filtrar sem estragar o cache."""
+        if self._profundidade_transacao or self.conexao.in_transaction:
+            return produtor()
+        return list(self._cache.obter(chave, produtor, ttl=30.0))
 
     # ------------------------------------------------------------- matérias
     def listar_materias(self, tipo: str | None = None,
@@ -627,8 +904,10 @@ class Banco:
         if tipo in self.TIPOS_MATERIA:
             sql += " AND tipo = ?"
             params.append(tipo)
-        return self._consultar(sql + " ORDER BY tipo, nome COLLATE NOCASE",
-                               params)
+        return self._lista_cacheada(
+            ("materias", tipo, incluir_arquivadas),
+            lambda: self._consultar(
+                sql + " ORDER BY tipo, nome COLLATE NOCASE", params))
 
     def criar_materia(self, nome: str, cor: str = "#569CD6",
                       tipo: str = "estudo", icone: str = "") -> int:
@@ -676,8 +955,10 @@ class Banco:
         if tipo in ("lista", "projeto"):
             sql += " AND tipo = ?"
             params.append(tipo)
-        return self._consultar(sql + " ORDER BY ordem, nome COLLATE NOCASE",
-                               params)
+        return self._lista_cacheada(
+            ("listas", tipo),
+            lambda: self._consultar(
+                sql + " ORDER BY ordem, nome COLLATE NOCASE", params))
 
     def criar_lista(self, nome: str, tipo: str = "lista",
                     cor: str = "#569CD6", icone: str = "") -> int:
@@ -790,11 +1071,13 @@ class Banco:
     def tarefas_do_dia(self, dia: date | None = None):
         """Pendentes com prazo/quando até o dia (visão Hoje)."""
         dia_iso = (dia or date.today()).isoformat()
-        return self._consultar(
-            "SELECT * FROM tarefas WHERE feita = 0 AND arquivada = 0"
-            " AND pai_id IS NULL AND ((prazo != '' AND substr(prazo,1,10) <= ?)"
-            " OR (quando != '' AND substr(quando,1,10) <= ?))"
-            " ORDER BY prazo = '', prazo, id", (dia_iso, dia_iso))
+        return self._lista_cacheada(
+            ("tarefas_do_dia", dia_iso),
+            lambda: self._consultar(
+                "SELECT * FROM tarefas WHERE feita = 0 AND arquivada = 0"
+                " AND pai_id IS NULL AND ((prazo != '' AND substr(prazo,1,10) <= ?)"
+                " OR (quando != '' AND substr(quando,1,10) <= ?))"
+                " ORDER BY prazo = '', prazo, id", (dia_iso, dia_iso)))
 
     # ----------------------------------------------------------------- notas
     def listar_notas(self, materia_id=None, tag: str = "",
@@ -1203,6 +1486,11 @@ class Banco:
         compromisso único distante também entra)."""
         inicio = a_partir or date.today()
         limite = max(0, int(limite))
+        return self._lista_cacheada(
+            ("proximos_eventos", limite, inicio.isoformat()),
+            lambda: self._proximos_eventos_sem_cache(limite, inicio))
+
+    def _proximos_eventos_sem_cache(self, limite, inicio):
         ocorrencias = []
         for evento in self._eventos_candidatos(inicio):
             for quantidade, dia in enumerate(
@@ -1314,9 +1602,11 @@ class Banco:
 
     # ---------------------------------------------------------------- hábitos
     def listar_habitos(self):
-        return self._consultar(
-            "SELECT * FROM habitos WHERE arquivado = 0"
-            " ORDER BY nome COLLATE NOCASE")
+        return self._lista_cacheada(
+            ("habitos",),
+            lambda: self._consultar(
+                "SELECT * FROM habitos WHERE arquivado = 0"
+                " ORDER BY nome COLLATE NOCASE"))
 
     def criar_habito(self, nome: str, *, descricao: str = "",
                      cor: str = "#4EC9B0", icone: str = "",
@@ -1646,9 +1936,19 @@ class Banco:
     def obter_config(self, chave: str, padrao: str = "") -> str:
         linha = self._consultar_um(
             "SELECT valor FROM config WHERE chave = ?", (chave,))
-        return linha[0] if linha else padrao
+        if not linha:
+            return padrao
+        valor = linha[0]
+        if chave in CHAVES_SECRETAS and valor.startswith(
+                cripto.PREFIXO_SEGREDO):
+            if not self._chave:
+                return padrao  # sem a chave do aparelho, segredo não abre
+            return cripto.decifrar_segredo(self._chave, valor)
+        return valor
 
     def salvar_config(self, chave: str, valor: str):
+        if chave in CHAVES_SECRETAS and self._chave and valor:
+            valor = cripto.cifrar_segredo(self._chave, valor)
         self._executar(
             "INSERT INTO config (chave, valor) VALUES (?, ?)"
             " ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor",

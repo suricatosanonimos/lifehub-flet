@@ -1,6 +1,6 @@
-"""Telas de Vida (fase 2): hábitos, objetivos/metas, finanças, humor,
-aniversários e vencimentos. Tudo pt-BR, valores em R$ formatados,
-confirmação antes de excluir e lembretes agendando notificação.
+"""Life screens (phase 2): habits, goals, finances, mood, birthdays
+and due dates. All pt-BR, values formatted in R$, confirmation
+before deleting and reminders scheduling a notification.
 """
 
 import calendar as _calendar
@@ -19,7 +19,7 @@ ICONES_HABITO = [
 ]
 
 
-# ------------------------------------------------------------------ hábitos
+# ------------------------------------------------------------------ habits
 def abrir_editor_habito(page, banco, habito=None, atualizar=None,
                         servico=None):
     atualizar = atualizar or (lambda: None)
@@ -374,7 +374,7 @@ def tela_habitos(page, banco, atualizar, servico=None, audio=None,
     return comp.tela(controles, spacing=14)
 
 
-# ---------------------------------------------------------------- objetivos
+# ---------------------------------------------------------------- goals
 PRAZOS_OBJETIVO = [("curto", "Curto prazo"), ("medio", "Médio prazo"),
                    ("longo", "Longo prazo")]
 
@@ -794,7 +794,7 @@ def tela_objetivos(page, banco, atualizar, navegar=None) -> ft.Column:
     return comp.tela(controles, spacing=14)
 
 
-# ----------------------------------------------------------------- finanças
+# ----------------------------------------------------------------- finances
 TIPOS_CONTA = [("corrente", "Conta corrente"), ("poupanca", "Poupança"),
                ("carteira", "Carteira/dinheiro"),
                ("investimento", "Investimento"), ("outra", "Outra")]
@@ -1015,7 +1015,7 @@ def abrir_editor_transacao(page, banco, transacao=None, atualizar=None,
                 conta_id=conta_id, conta_destino_id=destino_id,
                 objetivo_id=dados["objetivo_id"])
             mensagem = "Lançamento salvo."
-        # Objetivo financeiro ligado: valor_atual acompanha o guardado.
+        # Linked financial goal: valor_atual tracks what was saved.
         if dados["objetivo_id"]:
             objetivo = banco.obter_objetivo(dados["objetivo_id"])
             if objetivo and objetivo["unidade"] == "R$":
@@ -1186,7 +1186,7 @@ def tela_financas(page, banco, atualizar, estado=None,
         ], wrap=True, spacing=10, run_spacing=10),
     ]
 
-    # Contas
+    # Accounts
     controles.append(comp.titulo_secao("Contas"))
     if not contas:
         controles.append(comp.estado_vazio(
@@ -1228,7 +1228,7 @@ def tela_financas(page, banco, atualizar, estado=None,
                     page, banco, c, atualizar)))
         controles.append(comp.lista_itens(itens))
 
-    # Quanto juntou / falta para objetivo de compra
+    # How much saved / missing for a purchase goal
     if objetivos_compra:
         controles.append(comp.titulo_secao("Guardando para objetivos"))
         for objetivo in objetivos_compra:
@@ -1260,7 +1260,7 @@ def tela_financas(page, banco, atualizar, estado=None,
                     cor=tema.ACENTO),
             ], spacing=10, tight=True)))
 
-    # Orçamento mensal
+    # Monthly budget
     controles.append(ft.Row(controls=[
         ft.Text("ORÇAMENTO DO MÊS", size=13, weight=ft.FontWeight.BOLD,
                 color=ft.Colors.ON_SURFACE_VARIANT, expand=True),
@@ -1320,7 +1320,7 @@ def tela_financas(page, banco, atualizar, estado=None,
         controles.append(comp.cartao(
             ft.Column(controls=linhas_orcamento, spacing=12, tight=True)))
 
-    # Lançamentos do mês
+    # This month's entries
     controles.append(comp.titulo_secao(
         f"Lançamentos ({len(transacoes)})"))
     if not transacoes:
@@ -1388,7 +1388,7 @@ def tela_financas(page, banco, atualizar, estado=None,
     return comp.tela(controles, spacing=14)
 
 
-# -------------------------------------------------------------------- humor
+# -------------------------------------------------------------------- mood
 HUMOR = [
     (1, "Muito mal", "SENTIMENT_VERY_DISSATISFIED", "#F48771"),
     (2, "Mal", "SENTIMENT_DISSATISFIED", "#CE9178"),
@@ -1583,7 +1583,7 @@ def tela_humor(page, banco, atualizar, estado=None) -> ft.Column:
     return comp.tela(controles, spacing=14)
 
 
-# -------------------------------------------------------------- aniversários
+# -------------------------------------------------------------- birthdays
 def abrir_editor_aniversario(page, banco, aniversario=None, atualizar=None,
                              servico=None):
     atualizar = atualizar or (lambda: None)
@@ -1746,7 +1746,7 @@ def tela_aniversarios(page, banco, atualizar, servico=None) -> ft.Column:
     return comp.tela(controles, spacing=14)
 
 
-# -------------------------------------------------------------- vencimentos
+# -------------------------------------------------------------- due dates
 TIPOS_VENCIMENTO = [
     ("medicamento", "Medicamento", "MEDICATION"),
     ("documento", "Documento", "BADGE_OUTLINED"),

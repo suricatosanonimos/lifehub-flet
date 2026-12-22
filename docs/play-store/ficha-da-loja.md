@@ -2,6 +2,7 @@
 
 - **Nome do app (30 caracteres):** Meu Dia: tarefas e hábitos
 - **Categoria:** Produtividade
+- **Desenvolvedora:** Dev Orbit Tech
 - **Tags:** tarefas, hábitos, agenda, estudos, finanças pessoais
 - **E-mail de contato:** (o do Gilderlan que ele escolher exibir)
 - **Site:** https://linktr.ee/suricatosanonimos
@@ -29,12 +30,12 @@ offline, no celular e no tablet, em pé ou deitado.
 • Finanças pessoais: contas, receitas, despesas e quanto já juntou
   para cada objetivo.
 • Clima do dia na tela inicial e busca rápida em tudo.
-• Assistente de IA opcional: use sua própria chave do Gemini ou do GPT,
+• Assistente de IA opcional: use sua própria chave do Gemini, GPT, Groq ou Grok,
   guardada só no aparelho, para criar tarefas, notas e flashcards
   conversando.
 • Tema claro e escuro, backup em arquivo e código aberto.
 
-Feito no Brasil, em português, por um desenvolvedor independente.
+Feito no Brasil, em português, pela Dev Orbit Tech.
 Achou um problema ou teve uma ideia? O projeto é aberto:
 github.com/suricatosanonimos/lifehub-flet
 
@@ -56,9 +57,9 @@ on phone and tablet, portrait or landscape.
   and due dates (medication, documents, warranties).
 • Personal finance: accounts, income, expenses and how much you have
   saved toward each goal.
-• Optional AI assistant with your own Gemini or GPT key, stored only
+• Optional AI assistant with your own Gemini, GPT, Groq or Grok key, stored only
   on your device.
 • Light and dark themes, file backup, open source.
 
-Made in Brazil by an independent developer:
+Made in Brazil by Dev Orbit Tech:
 github.com/suricatosanonimos/lifehub-flet

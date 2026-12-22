@@ -1,6 +1,6 @@
-"""Agenda/calendário (fase 2): visões dia/semana/mês, criar/editar
-compromisso com roda de hora, recorrência, lembrete agendado,
-aniversários na grade e exportar/importar ICS.
+"""Calendar/agenda (phase 2): day/week/month views, create/edit
+appointments with a time wheel, recurrence, scheduled reminders,
+birthdays on the grid and ICS export/import.
 """
 
 import calendar as _calendar
@@ -261,7 +261,7 @@ def _abrir_ics(page, banco, atualizar, servico):
     ])
 
 
-# -------------------------------------------------------------------- tela
+# -------------------------------------------------------------------- screen
 def tela_agenda(page, banco, atualizar, servico=None, estado=None,
                 navegar=None) -> ft.Column:
     estado = estado if estado is not None else {}
@@ -395,7 +395,7 @@ def tela_agenda(page, banco, atualizar, servico=None, estado=None,
                 ]))
         return controles
 
-    # ------------------------------------------------------------- cabeçalho
+    # ------------------------------------------------------------- header
     if visao == "dia":
         titulo_periodo = util.formatar_data(dia, com_ano=True, longo=True)
     elif visao == "semana":
@@ -480,7 +480,7 @@ def tela_agenda(page, banco, atualizar, servico=None, estado=None,
                                                   item["data"]))
             for ocorrencia in do_dia:
                 controles.append(item_evento(ocorrencia["evento"]))
-    else:  # mês
+    else:  # month
         ano, mes = dia.year, dia.month
         marcados = banco.dias_com_evento(ano, mes)
         primeiro = date(ano, mes, 1)

@@ -1,10 +1,10 @@
-"""Clima do Hoje via Open-Meteo (grátis, sem chave, sem localização).
+"""Today weather via Open-Meteo (free, no key, no location).
 
-A cidade é configurável (Mais → Configurações → Hoje e clima); nada de
-GPS/permissão de localização. Geocodificação e previsão usam urllib
-(biblioteca padrão, como app/ia.py). O último resultado fica em cache
-na tabela config: offline, o Hoje mostra o cache com o horário dele.
-Falha de rede nunca quebra a tela — devolve o cache ou None.
+The city is configurable (Mais → Configurações → Hoje e clima); no
+GPS/location permission. Geocoding and forecast use urllib
+(standard library, like app/ia.py). The last result is cached in
+the config table: offline, Today shows the cache with its time.
+Network failure never breaks the screen — returns cache or None.
 """
 
 import json
@@ -16,8 +16,13 @@ CHAVE_CIDADE = "clima_cidade"
 CHAVE_CACHE = "clima_cache"
 CHAVE_ATIVO = "clima_ativo"
 
-# Códigos WMO do Open-Meteo -> (descrição pt-BR, ícone do ft.Icons).
-# Ícone como nome (string) para este módulo continuar sem importar flet.
+# Cache do clima (dentro do banco cifrado): dentro do TTL, atualizar()
+# devolve o cache sem rede — abrir o app várias vezes não martela a
+# Open-Meteo nem gasta dados. Cidade trocada invalida na hora.
+TTL_CACHE_SEGUNDOS = 30 * 60
+
+# Open-Meteo WMO codes -> (pt-BR description, ft.Icons icon).
+# Icon as a name (string) so this module keeps not importing flet.
 CONDICOES = {
     0: ("Céu limpo", "WB_SUNNY"),
     1: ("Quase limpo", "WB_SUNNY"),
@@ -61,7 +66,7 @@ def _get_json(url: str, timeout: float = 6.0) -> dict:
     requisicao = urllib.request.Request(
         url, headers={"User-Agent": "MeuDia/0.6 (app pessoal)"})
     with urllib.request.urlopen(requisicao, timeout=timeout) as resposta:
-        # Teto de leitura: resposta inesperada gigante não trava o app.
+        # Read ceiling: a giant unexpected response does not freeze the app.
         bruto = resposta.read(1024 * 1024)
     dados = json.loads(bruto.decode("utf-8"))
     if not isinstance(dados, dict):
@@ -70,7 +75,7 @@ def _get_json(url: str, timeout: float = 6.0) -> dict:
 
 
 def buscar_cidade(nome: str) -> dict | None:
-    """Geocodificação Open-Meteo: nome -> {nome, uf, pais, lat, lon}."""
+    """Open-Meteo geocoding: name -> {nome, uf, pais, lat, lon}."""
     nome = (nome or "").strip()
     if not nome:
         return None
@@ -79,8 +84,8 @@ def buscar_cidade(nome: str) -> dict | None:
                "name": nome, "count": 1, "language": "pt",
                "format": "json"}))
     dados = _get_json(url)
-    resultados = dados.get("results") or []
-    if not resultados:
+    resultados = dados.get("results")
+    if not isinstance(resultados, list) or not resultados:
         return None
     lugar = resultados[0]
     if not isinstance(lugar, dict):
@@ -100,13 +105,20 @@ def buscar_cidade(nome: str) -> dict | None:
 
 
 def interpretar_previsao(dados: dict, cidade: dict) -> dict:
-    """Resposta da API -> dict enxuto para a tela e para o cache."""
-    atual = dados.get("current") or {}
-    diario = dados.get("daily") or {}
+    """API response -> lean dict for the screen and the cache."""
+    atual = dados.get("current")
+    atual = atual if isinstance(atual, dict) else {}
+    diario = dados.get("daily")
+    diario = diario if isinstance(diario, dict) else {}
     descricao, icone = descrever(atual.get("weather_code"))
-    minima = (diario.get("temperature_2m_min") or [None])[0]
-    maxima = (diario.get("temperature_2m_max") or [None])[0]
-    chuva = (diario.get("precipitation_probability_max") or [None])[0]
+
+    def primeiro(chave):
+        valores = diario.get(chave)
+        return valores[0] if isinstance(valores, list) and valores else None
+
+    minima = primeiro("temperature_2m_min")
+    maxima = primeiro("temperature_2m_max")
+    chuva = primeiro("precipitation_probability_max")
     return {
         "cidade": cidade["nome"],
         "uf": cidade.get("uf", ""),
@@ -146,15 +158,35 @@ def ler_cache(banco) -> dict | None:
     return cache if isinstance(cache, dict) and cache.get("cidade") else None
 
 
-def atualizar(banco) -> dict | None:
-    """Busca cidade configurada + previsão e grava o cache.
+def cache_fresco(cache: dict | None, cidade_nome: str,
+                 agora: datetime | None = None) -> bool:
+    """Cache dentro do TTL e da mesma cidade configurada?"""
+    if not cache:
+        return False
+    cidade_cache = (cache.get("cidade") or "").strip().lower()
+    if cidade_cache != (cidade_nome or "").split(",")[0].strip().lower():
+        return False
+    try:
+        atualizado = datetime.fromisoformat(
+            cache.get("atualizado_em") or "")
+    except ValueError:
+        return False
+    idade = ((agora or datetime.now()) - atualizado).total_seconds()
+    return 0 <= idade < TTL_CACHE_SEGUNDOS
 
-    Devolve a previsão nova; em qualquer falha (sem cidade, sem rede,
-    cidade não encontrada) devolve o cache anterior (ou None).
+
+def atualizar(banco) -> dict | None:
+    """Fetch the configured city + forecast and store the cache.
+    
+    Returns the new forecast; on any failure (no city, no network,
+    city not found) returns the previous cache (or None).
     """
     cidade_nome = banco.obter_config(CHAVE_CIDADE, "").strip()
     if not cidade_nome or banco.obter_config(CHAVE_ATIVO, "1") == "0":
         return ler_cache(banco)
+    cache = ler_cache(banco)
+    if cache_fresco(cache, cidade_nome):
+        return cache  # dentro do TTL: sem rede, sem gasto de dados
     try:
         cidade = buscar_cidade(cidade_nome)
         if cidade is None:
@@ -162,5 +194,8 @@ def atualizar(banco) -> dict | None:
         previsao = buscar_previsao(cidade)
     except Exception:
         return ler_cache(banco)
-    banco.salvar_config(CHAVE_CACHE, json.dumps(previsao))
+    try:
+        banco.salvar_config(CHAVE_CACHE, json.dumps(previsao))
+    except Exception:
+        pass  # forecast still shows; only the offline cache is lost
     return previsao

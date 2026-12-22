@@ -1,4 +1,4 @@
-"""Testes do banco SQLite do LifeHub (sem interface)."""
+"""LifeHub SQLite database tests (no UI)."""
 
 import os
 import sys
@@ -51,14 +51,14 @@ class TestBanco(unittest.TestCase):
         self.assertEqual(self.banco.listar_flashcards(), [])
 
     def test_tema(self):
-        # Padrão: seguir o sistema.
+        # Default: follow the system.
         self.assertEqual(self.banco.obter_tema(), "sistema")
-        # Salva e lê de volta (vale ao reabrir o app).
+        # Save and read back (holds when reopening the app).
         self.assertEqual(self.banco.salvar_tema("escuro"), "escuro")
         self.assertEqual(self.banco.obter_tema(), "escuro")
         self.banco.salvar_tema("claro")
         self.assertEqual(self.banco.obter_tema(), "claro")
-        # Valor inválido cai no padrão, sem quebrar.
+        # Invalid value falls back to the default, without breaking.
         self.assertEqual(self.banco.salvar_tema("roxo"), "sistema")
         self.assertEqual(self.banco.obter_tema(), "sistema")
 
@@ -74,13 +74,13 @@ class TestBanco(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_lembrete("amanhã cedo", agora)
 
-        # Ligadas por padrão; desligar persiste.
+        # On by default; turning off persists.
         self.assertTrue(self.banco.notificacoes_ativas())
         self.banco.salvar_notificacoes_ativas(False)
         self.assertFalse(self.banco.notificacoes_ativas())
         self.banco.salvar_notificacoes_ativas(True)
 
-        # Tarefa vencida + compromisso vencido aparecem uma vez só.
+        # Overdue task + overdue appointment show up once only.
         self.banco.criar_tarefa("Estudar", "2026-12-22T14:30")
         self.banco.criar_tarefa("Futuro", "2026-12-23T09:00")
         self.banco.criar_evento("Prova", date(2026, 12, 22), "08:00")
@@ -96,7 +96,7 @@ class TestBanco(unittest.TestCase):
         self.banco.criar_objetivo("Ler 10 páginas", "curto")
         self.banco.criar_objetivo("Passar no ENEM", "medio")
         self.banco.criar_objetivo("Comprar uma casa", "longo")
-        self.banco.criar_objetivo("Prazo estranho", "ontem")  # vira curto
+        self.banco.criar_objetivo("Prazo estranho", "ontem")  # becomes short
         self.assertEqual(len(self.banco.listar_objetivos()), 4)
         self.assertEqual(len(self.banco.listar_objetivos("curto")), 2)
         objetivo = self.banco.listar_objetivos("medio")[0]

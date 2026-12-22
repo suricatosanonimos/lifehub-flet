@@ -1,7 +1,7 @@
-"""Testes da fase 3 (estudos): flashcards/baralhos/SRS com 4 botões,
-importação frente;verso, Pomodoro configurável + áudio gerado,
-notas com Markdown/autosave, matérias agrupando tudo, IA em thread
-com ferramentas novas e estatísticas da semana.
+"""Phase 3 tests (studies): flashcards/decks/SRS with 4 buttons,
+front;back import, configurable Pomodoro + generated audio, notes
+with Markdown/autosave, subjects grouping everything, AI in a
+thread with the new tools and week statistics.
 """
 
 import io
@@ -80,7 +80,7 @@ class BancoTemporario(unittest.TestCase):
         for frente, verso in (("go?", "went"), ("have?", "had"),
                               ("see?", "saw")):
             b.criar_flashcard(frente, verso, baralho_id=baralho)
-        b.criar_flashcard("solto?", "sim")  # sem baralho
+        b.criar_flashcard("solto?", "sim")  # no deck
         b.criar_nota("Resumo verbos", "## Verbos\n\n- go → went",
                      tags="inglês,resumo", materia_id=ingles,
                      fixada=True)
@@ -100,11 +100,11 @@ class TestFlashcardsBanco(BancoTemporario):
             (baralho["novos"], baralho["aprendendo"],
              baralho["vencidos"], baralho["total_cartoes"]),
             (3, 0, 0, 3))
-        # Fila: teto de novos (10) cobre os 4 novos.
+        # Queue: new-card ceiling (10) covers the 4 new ones.
         self.assertEqual(len(self.banco.fila_do_dia()), 4)
         self.banco.salvar_config("flashcards_novos_dia", "2")
         self.assertEqual(len(self.banco.fila_do_dia()), 2)
-        # Revisar um novo consome o teto de hoje.
+        # Reviewing a new card consumes today's ceiling.
         cartao = self.banco.fila_do_dia()[0]
         self.banco.registrar_revisao(cartao["id"], 2)
         self.assertEqual(self.banco.novos_introduzidos_hoje(), 1)
@@ -120,10 +120,10 @@ class TestFlashcardsBanco(BancoTemporario):
         previsao = self.banco.previsao_intervalos(cartao)
         self.assertEqual([previsao[q][1] for q in range(4)],
                          ["10 min", "1 d", "1 d", "4 d"])
-        # Prever não grava nada.
+        # Previewing records nothing.
         self.assertEqual(
             self.banco.obter_flashcard(cartao["id"])["estado"], "novo")
-        # Cartão maduro: intervalos crescem com a qualidade.
+        # Mature card: intervals grow with quality.
         self.banco.registrar_revisao(cartao["id"], 3)
         self.banco.registrar_revisao(cartao["id"], 2)
         maduro = self.banco.obter_flashcard(cartao["id"])
@@ -157,7 +157,7 @@ class TestFlashcardsBanco(BancoTemporario):
         self.banco.atualizar_flashcard(cartao["id"], pergunta="go → ?")
         self.assertEqual(
             self.banco.obter_flashcard(cartao["id"])["pergunta"], "go → ?")
-        # Excluir baralho mantendo cartões: viram soltos.
+        # Deleting a deck keeping cards: they become loose.
         self.banco.excluir_baralho(ids["baralho"])
         self.assertEqual(len(self.banco.listar_flashcards()), 4)
         self.assertTrue(all(c["baralho_id"] is None
@@ -222,13 +222,13 @@ class TestAudio(unittest.TestCase):
                 self.assertEqual(arquivo.getnchannels(), 1)
                 self.assertEqual(arquivo.getframerate(), audio.TAXA)
                 self.assertGreater(arquivo.getnframes(), audio.TAXA)
-        # Determinístico e com cache.
+        # Deterministic and cached.
         self.assertIs(audio.gerar_ruido("rosa"), audio.gerar_ruido("rosa"))
 
     def test_servico_sem_pagina_e_noop(self):
         servico = audio.ServicoAudio(None, None)
         self.assertFalse(servico.disponivel)
-        servico.avisar_fim()          # não quebra
+        servico.avisar_fim()          # does not break
         servico.iniciar_ruido("rosa")
         servico.parar_ruido()
         self.assertEqual(servico.ruido_atual, "nenhum")
@@ -236,7 +236,7 @@ class TestAudio(unittest.TestCase):
     def test_servico_registra_na_pagina(self):
         page = PaginaFalsa()
         servico = audio.ServicoAudio(page, None)
-        # flet-audio instalado no ambiente: sino+ruído+haptic.
+        # flet-audio installed in the environment: bell+noise+haptic.
         self.assertTrue(servico.disponivel)
         self.assertGreaterEqual(len(page.services), 2)
 
@@ -249,7 +249,7 @@ class TestNotasBanco(BancoTemporario):
         self.assertEqual(self.banco.listar_tags_notas(),
                          ["inglês", "resumo"])
         nota = self.banco.listar_notas()[0]
-        self.assertEqual(nota["titulo"], "Resumo verbos")  # fixada 1ª
+        self.assertEqual(nota["titulo"], "Resumo verbos")  # pinned 1st
         self.banco.atualizar_nota_campos(nota["id"], arquivada=True)
         self.assertEqual(len(self.banco.listar_notas()), 1)
         self.assertEqual(len(self.banco.listar_notas(
@@ -264,7 +264,7 @@ class TestNotasBanco(BancoTemporario):
         self.assertEqual(resumo["baralhos"], 1)
         self.assertEqual(resumo["cartoes"], 20)
         self.assertEqual(resumo["notas"], 1)
-        # Aplicar de novo não duplica.
+        # Applying again does not duplicate.
         templates.aplicar_materia_modelo(self.banco, "ingles")
         self.assertEqual(self.banco.resumo_materia(materia)["cartoes"], 20)
         self.assertEqual(len(self.banco.listar_materias()), 1)
@@ -309,7 +309,7 @@ class TestIAFase3(BancoTemporario):
                              ["executar"]()), 1)
         resumo = ferramentas["resumo_semana"]["executar"]()
         self.assertIn("fila_revisao_hoje", resumo)
-        # Nada de chave/config nas ferramentas.
+        # No key/config in the tools.
         self.banco.salvar_config("ia_chave", "segredo-123")
         self.assertNotIn("segredo-123", str(resumo) + str(baralhos))
 
@@ -391,7 +391,7 @@ class TestTelasFase3(BancoTemporario):
             estado_app = EstadoApp()
             for nome, tela in self._todas(page, estado_app).items():
                 self.assertTrue(tela.controls, nome)
-        # Estado vazio de flashcards oferece baralhos-modelo.
+        # Flashcards empty state offers template decks.
         page = PaginaFalsa()
         tela = flashcards.tela_flashcards(page, self.banco,
                                           lambda: None, {"vista": "baralhos"})
@@ -404,28 +404,28 @@ class TestTelasFase3(BancoTemporario):
         estado = {}
         tela = flashcards.tela_flashcards(page, self.banco,
                                           lambda: None, estado)
-        # Cartão grande com altura definida (nada de bloco cinza).
+        # Large card with a defined height (no gray block).
         alturas = [c.min_height for c in arvore(tela)
                    if isinstance(c, ft.Container) and c.min_height]
         self.assertIn(280, alturas)
-        # Vira tocando no botão e confere os 4 botões + intervalos.
+        # Flip by tapping the button and check the 4 buttons + intervals.
         botoes = [c for c in arvore(tela)
                   if isinstance(c, ft.FilledButton)]
         virar = next(b for b in botoes
                      if isinstance(b.content, str)
                      and "Virar" in b.content)
         virar.on_click(None)
-        # A área redesenha no mesmo controle: relê a árvore.
+        # The area redraws in the same control: re-read the tree.
         rotulos = textos(tela)
         for esperado in ("De novo", "Difícil", "Bom", "Fácil",
                          "10 min", "1 d", "4 d"):
             self.assertIn(esperado, rotulos)
-        # Responder Bom agenda e avança a sessão.
+        # Answering Good schedules and advances the session.
         botoes = [c for c in arvore(tela)
                   if isinstance(c, ft.FilledButton)
                   and not isinstance(c.content, str)]
         self.assertEqual(len(botoes), 4)
-        botoes[2].on_click(None)  # Bom
+        botoes[2].on_click(None)  # Good
         self.assertEqual(estado["revisados"], 1)
         self.assertEqual(estado["indice"], 1)
 
@@ -444,7 +444,7 @@ class TestTelasFase3(BancoTemporario):
                   if isinstance(c, ft.TextField)]
         corpo = next(c for c in campos if "Verbos" in (c.value or ""))
         corpo.value = "## Novo conteúdo"
-        corpo.on_change(None)  # digitar agenda autosave
+        corpo.on_change(None)  # typing schedules autosave
         import time
         time.sleep(1.4)
         self.assertEqual(self.banco.obter_nota(1)["conteudo"],

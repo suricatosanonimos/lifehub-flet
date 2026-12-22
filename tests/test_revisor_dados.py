@@ -1,8 +1,8 @@
-"""Testes dos achados do revisor na camada de dados.
+"""Tests for the reviewer's data-layer findings.
 
-Backup (vazio/parcial/tipos/mesclar 2x), recorrência com várias
-ocorrências, notificação que falha e tenta de novo, parse_valor
-nan/inf, ICS com fuso, data inválida e objetivo que recalcula.
+Backup (empty/partial/types/merge 2x), recurrence with several
+occurrences, notification that fails and retries, parse_valor
+nan/inf, ICS with timezone, invalid date and goal that recalculates.
 """
 
 import asyncio
@@ -13,7 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -82,26 +82,26 @@ class TestBackupSeguro(BancoTemporario):
         pacote = backup.exportar(self.banco)
         casos = []
         caso = copy.deepcopy(pacote)
-        caso["dados"]["tarefas"][0]["titulo"] = 123  # texto virou número
+        caso["dados"]["tarefas"][0]["titulo"] = 123  # text became a number
         casos.append(caso)
         caso = copy.deepcopy(pacote)
-        caso["dados"]["tarefas"][0]["feita"] = "sim"  # int virou texto
+        caso["dados"]["tarefas"][0]["feita"] = "sim"  # int became text
         casos.append(caso)
         caso = copy.deepcopy(pacote)
-        caso["dados"]["tarefas"][0]["feita"] = True  # bool não é int
+        caso["dados"]["tarefas"][0]["feita"] = True  # bool is not int
         casos.append(caso)
         caso = copy.deepcopy(pacote)
         caso["dados"]["tarefas"][0]["id"] = "1"
         casos.append(caso)
         caso = copy.deepcopy(pacote)
         caso["dados"]["tarefas"].append(
-            dict(caso["dados"]["tarefas"][0]))  # id repetido
+            dict(caso["dados"]["tarefas"][0]))  # repeated id
         casos.append(caso)
         caso = copy.deepcopy(pacote)
         caso["dados"]["tarefas"][0]["coluna_inventada"] = 1
         casos.append(caso)
         caso = copy.deepcopy(pacote)
-        caso["dados"]["tarefas"][1]["pai_id"] = 99999  # FK órfã
+        caso["dados"]["tarefas"][1]["pai_id"] = 99999  # orphan FK
         casos.append(caso)
         caso = copy.deepcopy(pacote)
         caso["versao"] = "1"
@@ -119,8 +119,8 @@ class TestBackupSeguro(BancoTemporario):
                          "NAO-PODE-SAIR")
 
     def test_erro_sqlite_vira_value_error_e_desfaz_substituir(self):
-        # CHECK do banco (tipo de transação) só aparece na inserção:
-        # o apagar do "substituir" precisa ser desfeito pela transação.
+        # DB CHECK (transaction type) only shows on insert:
+        # the "replace" delete must be undone by the transaction.
         self.popular()
         pacote = backup.exportar(self.banco)
         pacote["dados"]["financas_transacoes"][0]["tipo"] = "invalido"
@@ -158,7 +158,7 @@ class TestBackupSeguro(BancoTemporario):
         pacote["dados"]["habito_registros"][0]["valor"] = 3
         outro = self.outro_banco()
         backup.importar(outro, backup.exportar(self.banco), "mesclar")
-        backup.importar(outro, pacote, "mesclar")  # mesmo dia, valor novo
+        backup.importar(outro, pacote, "mesclar")  # same day, new value
         registros = outro.registros_habito(
             outro.listar_habitos()[0]["id"])
         self.assertEqual(len(registros), 1)
@@ -169,7 +169,7 @@ class TestBackupSeguro(BancoTemporario):
         pacote = backup.exportar(self.banco)
         contagem = backup.contar_registros(self.banco, pacote)
         self.assertEqual(contagem["tarefas"], 2)
-        self.assertEqual(contagem["config"], 1)  # só a permitida
+        self.assertEqual(contagem["config"], 1)  # only the allowlisted one
         with self.assertRaises(ValueError):
             backup.contar_registros(self.banco, {"formato": "outro"})
 
@@ -219,7 +219,7 @@ class TestRecorrenciaLembretes(BancoTemporario):
 
 
 class ServicoFalso:
-    """Dublê da extensão nativa: falha sob demanda, guarda pendentes."""
+    """Native extension double: fails on demand, keeps pendings."""
 
     def __init__(self):
         self.falhas_canal = 0
@@ -281,7 +281,7 @@ class TestNotificacoes(BancoTemporario):
         servico._servico.falhas_canal = 1
         self.assertFalse(asyncio.run(servico.inicializar()))
         self.assertFalse(servico._inicializado)
-        # Segunda tentativa funciona e agenda as 12 ocorrências.
+        # Second attempt works and schedules the 12 occurrences.
         self.assertTrue(asyncio.run(servico.inicializar()))
         self.assertTrue(servico._inicializado)
         self.assertEqual(len(servico._servico.agendadas),
@@ -293,12 +293,12 @@ class TestNotificacoes(BancoTemporario):
         servico = self.servico()
         primeiro = asyncio.run(servico.reconciliar())
         self.assertEqual(primeiro["agendadas"], OCORRENCIAS_LEMBRETE)
-        # Nada mudou: mantém tudo, não reagenda.
+        # Nothing changed: keep everything, do not reschedule.
         servico._servico.agendadas.clear()
         segundo = asyncio.run(servico.reconciliar())
         self.assertEqual(segundo["agendadas"], 0)
         self.assertEqual(segundo["mantidas"], OCORRENCIAS_LEMBRETE)
-        # Registro inválido no meio não derruba os demais.
+        # Invalid record in the middle does not take the others down.
         original = self.banco.lembretes_futuros
         self.banco.lembretes_futuros = lambda: (
             [{"tipo": "evento", "id": 1, "titulo": "X",
@@ -334,8 +334,8 @@ class TestIcsFuso(BancoTemporario):
             "END:VCALENDAR\r\n")
         eventos = ics.interpretar(texto, fuso_local=self.FUSO)
         horas = {e["titulo"]: e["hora"] for e in eventos}
-        # 17:30 UTC = 14:30 em São Paulo (UTC-3); 12:30 NY (UTC-5)
-        # também é 14:30; sem fuso fica como está.
+        # 17:30 UTC = 14:30 in São Paulo (UTC-3); 12:30 NY (UTC-5)
+        # is also 14:30; with no timezone it stays as is.
         self.assertEqual(horas, {"Reunião UTC": "14:30",
                                  "Reunião NY": "14:30",
                                  "Local": "14:30"})
@@ -381,7 +381,7 @@ class TestDatasEObjetivo(BancoTemporario):
             self.banco.atualizar_aniversario(aniversario, mes=2)
         with self.assertRaises(ValueError):
             self.banco.criar_aniversario("Bia", 31, 2)
-        # 29/02 continua válido.
+        # Feb 29 stays valid.
         self.banco.criar_aniversario("Leo", 29, 2)
         registro = self.banco.obter_aniversario(aniversario)
         self.assertEqual((registro["dia"], registro["mes"]), (31, 1))
@@ -401,11 +401,11 @@ class TestDatasEObjetivo(BancoTemporario):
             "receita", 200, conta_id=conta, objetivo_id=objetivo)
         self.assertEqual(
             self.banco.obter_objetivo(objetivo)["valor_atual"], 700)
-        # Desvincular recalcula.
+        # Unlinking recalculates.
         self.banco.atualizar_transacao(outro, objetivo_id=None)
         self.assertEqual(
             self.banco.obter_objetivo(objetivo)["valor_atual"], 500)
-        # Excluir recalcula (antes ficava o valor fantasma).
+        # Deleting recalculates (before, a ghost value remained).
         self.banco.excluir_transacao(lancamento)
         self.assertEqual(
             self.banco.obter_objetivo(objetivo)["valor_atual"], 0)
@@ -422,7 +422,7 @@ class TestDatasEObjetivo(BancoTemporario):
 class TestMigracaoV4(BancoTemporario):
     def test_v3_para_v4_preserva_dados_e_cria_indices(self):
         self.banco.criar_tarefa("Não pode sumir")
-        # Simula banco da versão anterior: sem um índice da v4.
+        # Simulates the previous version's DB: without a v4 index.
         self.banco.conexao.execute(
             "DROP INDEX IF EXISTS idx_transacoes_objetivo")
         self.banco.conexao.execute("PRAGMA user_version = 3")

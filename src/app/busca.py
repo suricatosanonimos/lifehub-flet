@@ -1,5 +1,5 @@
-"""Busca global (fase 2): tarefas, notas, cartões de estudo, objetivos,
-eventos, hábitos, aniversários e vencimentos. Tocar leva à tela dona.
+"""Global search (phase 2): tasks, notes, study cards, goals,
+events, habits, birthdays and due dates. Tapping goes to the owning screen.
 """
 
 import threading
@@ -93,7 +93,7 @@ def tela_busca(page, banco, navegar, estado=None,
             pass
 
     def ao_digitar(e):
-        # Espera a pessoa parar de digitar (não busca a cada tecla).
+        # Wait for the person to stop typing (do not search on every key).
         anterior = estado.pop("_timer_busca", None)
         if anterior is not None:
             anterior.cancel()

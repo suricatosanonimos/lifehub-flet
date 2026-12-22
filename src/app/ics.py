@@ -1,17 +1,17 @@
-"""Exportar/importar calendário em ICS (iCalendar) simples.
+"""Simple ICS (iCalendar) calendar export/import.
 
-Exporta eventos (com recorrência RRULE básica) e aniversários como
-eventos anuais. Importa VEVENTs comuns sem duplicar o que já existe
-com mesmo título+dia+hora, tudo numa transação.
+Exports events (with basic RRULE recurrence) and birthdays as
+yearly events. Imports common VEVENTs without duplicating what
+already exists with the same title+day+time, all in one transaction.
 
-Fuso horário: DTSTART com TZID=... ou sufixo Z (UTC) é convertido
-para o horário local do aparelho (o banco guarda horário local);
-sem fuso, o horário é tratado como local, como manda o iCalendar.
-Recorrência: RRULE FREQ=DAILY/WEEKLY/MONTHLY/YEARLY com INTERVAL=1,
-UNTIL e COUNT (COUNT vira data final). Regra que o app não sabe
-representar (INTERVAL>1, BYDAY com vários dias, EXDATE, FREQ por
-hora...) NÃO é importada errada em silêncio: o evento entra único e
-o problema volta em "avisos" do resultado para a tela mostrar.
+Timezone: DTSTART with TZID=... or a Z suffix (UTC) is converted
+to the device's local time (the DB stores local time); with no
+timezone, the time is treated as local, as iCalendar mandates.
+Recurrence: RRULE FREQ=DAILY/WEEKLY/MONTHLY/YEARLY with INTERVAL=1,
+UNTIL and COUNT (COUNT becomes an end date). A rule the app cannot
+represent (INTERVAL>1, multi-day BYDAY, EXDATE, hourly FREQ...) is
+NOT imported wrong in silence: the event enters as a one-off and
+the problem returns in the result's "avisos" for the screen to show.
 """
 
 import calendar as _calendar
@@ -31,10 +31,15 @@ def _escapar(texto: str) -> str:
         .replace("\r", "\\n")
 
 
+_ESCAPES_ICS = {"n": "\n", "N": "\n", ",": ",", ";": ";", "\\": "\\"}
+
+
 def _desescapar(texto: str) -> str:
-    return texto.replace("\\n", "\n").replace("\\N", "\n") \
-        .replace("\\,", ",").replace("\\;", ";") \
-        .replace("\\\\", "\\").strip()
+    # Single pass: chained replaces corrupted a literal backslash+n
+    # (exported as "\\n") into backslash+newline on the way back in.
+    return re.sub(r"\\(.)",
+                  lambda m: _ESCAPES_ICS.get(m.group(1), m.group(1)),
+                  texto).strip()
 
 
 def exportar(banco) -> str:
@@ -82,7 +87,25 @@ def exportar(banco) -> str:
             "END:VEVENT",
         ]
     linhas.append("END:VCALENDAR")
-    return "\r\n".join(linhas) + "\r\n"
+    return "\r\n".join(_dobrar(linha) for linha in linhas) + "\r\n"
+
+
+def _dobrar(linha: str) -> str:
+    """Fold a content line at 75 octets (RFC 5545), never splitting
+    a multi-byte character; continuations start with one space."""
+    if len(linha.encode("utf-8")) <= 75:
+        return linha
+    partes, atual, tamanho = [], "", 0
+    limite = 75
+    for caractere in linha:
+        peso = len(caractere.encode("utf-8"))
+        if tamanho + peso > limite:
+            partes.append(atual)
+            atual, tamanho, limite = " ", 1, 75
+        atual += caractere
+        tamanho += peso
+    partes.append(atual)
+    return "\r\n".join(partes)
 
 
 def _fuso_local():
@@ -91,10 +114,10 @@ def _fuso_local():
 
 def _parse_momento_ics(valor: str, parametros: dict, fuso_local,
                        avisos: list) -> tuple[date | None, str]:
-    """'20270110T143000' (+TZID/Z) -> (dia local, 'HH:MM' local).
-
-    Data sem hora devolve hora ''. Fuso desconhecido gera aviso e o
-    horário é tratado como local (melhor que descartar o evento).
+    """'20270110T143000' (+TZID/Z) -> (local day, local 'HH:MM').
+    
+    A date with no time returns time ''. An unknown timezone yields a
+    warning and the time is treated as local (better than dropping it).
     """
     valor = (valor or "").strip()
     utc = valor.endswith(("Z", "z"))
@@ -132,20 +155,26 @@ def _somar_meses(dia: date, meses: int) -> date | None:
     total = (dia.year * 12 + dia.month - 1) + meses
     ano, mes = divmod(total, 12)
     mes += 1
-    if dia.day > _calendar.monthrange(ano, mes)[1]:
+    if ano > 9999 or dia.day > _calendar.monthrange(ano, mes)[1]:
         return None
     return date(ano, mes, dia.day)
 
 
 def _data_final_por_count(inicio: date, recorrencia: str,
                           count: int) -> date | None:
-    """Data da última ocorrência de um RRULE com COUNT."""
+    """Date of the last occurrence of an RRULE with COUNT."""
     if count < 1:
         return None
-    if recorrencia == "diaria":
-        return inicio + timedelta(days=count - 1)
-    if recorrencia == "semanal":
-        return inicio + timedelta(weeks=count - 1)
+    # A corrupt/hostile COUNT must not overflow date arithmetic and
+    # crash the import; cap at ~200 years of occurrences.
+    count = min(count, 366 * 200)
+    try:
+        if recorrencia == "diaria":
+            return inicio + timedelta(days=count - 1)
+        if recorrencia == "semanal":
+            return inicio + timedelta(weeks=count - 1)
+    except OverflowError:
+        return None
     passo = 1 if recorrencia == "mensal" else 12
     restantes, meses, ultima = count, 0, None
     while restantes > 0 and meses <= 12 * 200:
@@ -172,8 +201,8 @@ def _interpretar_rrule(valor: str, evento: dict, avisos: list,
             f"Recorrência não suportada em “{titulo}” "
             f"(FREQ={freq or '?'}): importado como evento único.")
         return
-    # O que o modelo do app não representa vira aviso + evento único,
-    # nunca uma recorrência diferente da original em silêncio.
+    # What the app model cannot represent becomes warning + one-off event,
+    # never a silently different recurrence from the original.
     nao_suportado = []
     intervalo = partes.get("INTERVAL", "1")
     if intervalo != "1":
@@ -181,8 +210,8 @@ def _interpretar_rrule(valor: str, evento: dict, avisos: list,
     for chave in ("BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS",
                   "BYHOUR", "BYMINUTE", "BYWEEKNO", "BYYEARDAY"):
         if chave in partes:
-            # BYDAY de um dia só, igual ao dia inicial, é o padrão
-            # semanal que o app já faz; o resto não é representável.
+            # Single-day BYDAY equal to the start day is the weekly
+            # pattern the app already does; the rest is not representable.
             if chave == "BYDAY" and recorrencia == "semanal" \
                     and evento.get("dia") is not None \
                     and partes[chave].upper() == _DIAS_SEMANA_ICS[
@@ -216,13 +245,13 @@ def _interpretar_rrule(valor: str, evento: dict, avisos: list,
 
 
 def interpretar_com_avisos(texto: str, fuso_local=None):
-    """ICS -> (eventos prontos para banco.criar_evento, avisos).
-
-    `fuso_local` permite testar a conversão de fuso sem depender do
-    aparelho; no app é o fuso local de verdade.
+    """ICS -> (events ready for banco.criar_evento, warnings).
+    
+    `fuso_local` lets tests check timezone conversion without depending
+    on the device; in the app it is the real local timezone.
     """
     fuso_local = fuso_local or _fuso_local()
-    # Desdobra linhas continuadas (começam com espaço/tab).
+    # Unfold continued lines (they start with space/tab).
     texto = re.sub(r"\r?\n[ \t]", "", texto or "")
     eventos, avisos = [], []
     atual = None
@@ -278,16 +307,16 @@ def interpretar_com_avisos(texto: str, fuso_local=None):
 
 
 def interpretar(texto: str, fuso_local=None) -> list[dict]:
-    """ICS -> lista de dicts prontos para banco.criar_evento."""
+    """ICS -> list of dicts ready for banco.criar_evento."""
     eventos, _ = interpretar_com_avisos(texto, fuso_local=fuso_local)
     return eventos
 
 
 def importar(banco, texto: str, fuso_local=None) -> dict:
-    """Importa sem duplicar (título+dia+hora iguais são pulados).
-
-    Devolve {"criados", "pulados", "avisos"}; tudo numa transação —
-    falhar no meio não deixa metade do calendário importada.
+    """Import without duplicating (same title+day+time are skipped).
+    
+    Returns {"criados", "pulados", "avisos"}; all in one transaction —
+    failing midway does not leave half the calendar imported.
     """
     eventos, avisos = interpretar_com_avisos(texto, fuso_local=fuso_local)
     existentes = {

@@ -1,11 +1,13 @@
-"""Componentes base reutilizáveis do Meu Dia (fundação da reforma).
+"""Reusable base components for Meu Dia (rebuild foundation).
 
-Todas as telas montam a partir daqui: cartão com borda 1px/raio 12,
-cabeçalho enxuto, estado vazio com ação (e templates), botão primário,
-campo de texto cujo erro LIMPA ao digitar, chip de filtro, barra/anel
-de progresso e item de lista. Cores vêm do tema (ft.Colors semânticas
-alimentadas pelos tokens de app/tema.py) — nada de hex solto nas telas.
+Every screen builds from here: 1px-border/radius-12 card, lean
+header, empty state with action (and templates), primary button,
+text field whose error CLEARS while typing, filter chip, progress
+bar/ring and list item. Colors come from the theme (semantic
+ft.Colors fed by app/tema.py tokens) — no loose hex on screens.
 """
+
+import math
 
 import flet as ft
 
@@ -18,12 +20,12 @@ def _atualizar_seguro(controle):
     try:
         controle.update()
     except Exception:
-        pass  # controle ainda não montado (testes/diálogo abrindo)
+        pass  # control not mounted yet (tests/dialog opening)
 
 
 # --------------------------------------------------------------- feedback
 def notificar(page, mensagem: str, icone=ft.Icons.CHECK_CIRCLE):
-    """Feedback rápido dentro do app (SnackBar flutuante)."""
+    """Quick in-app feedback (floating SnackBar)."""
     if page is None:
         return
     try:
@@ -56,7 +58,7 @@ def fechar_dialogo(page):
 
 
 def confirmar_exclusao(page, o_que: str, ao_confirmar):
-    """Diálogo de confirmação antes de excluir qualquer coisa."""
+    """Confirmation dialog before deleting anything."""
     def confirmar(e):
         fechar_dialogo(page)
         ao_confirmar()
@@ -88,7 +90,7 @@ def confirmar_exclusao(page, o_que: str, ao_confirmar):
 
 def confirmar(page, titulo: str, texto: str, rotulo_confirmar: str,
               ao_confirmar, destrutivo: bool = False):
-    """Confirmação genérica (importar backup, sair sem salvar etc.)."""
+    """Generic confirmation (import backup, leave without saving, etc.)."""
     def confirmar(e):
         fechar_dialogo(page)
         ao_confirmar()
@@ -116,7 +118,7 @@ def confirmar(page, titulo: str, texto: str, rotulo_confirmar: str,
 
 def notificar_acao(page, mensagem: str, rotulo_acao: str, ao_clicar,
                    icone=ft.Icons.CHECK_CIRCLE):
-    """SnackBar com ação (ex.: concluir tarefa -> Desfazer)."""
+    """SnackBar with an action (e.g. complete task -> Undo)."""
     if page is None:
         return
     try:
@@ -143,13 +145,13 @@ def notificar_acao(page, mensagem: str, rotulo_acao: str, ao_clicar,
 
 
 def largura_dialogo(page) -> float:
-    """Largura do diálogo: confortável no tablet, sem cortar no celular."""
+    """Dialog width: comfortable on tablet, not clipped on phone."""
     largura = getattr(page, "width", None) or 560
     return max(260, min(560, largura - 48))
 
 
 def dialogo(page, titulo: str, conteudo, acoes):
-    """AlertDialog padrão das telas (rolável, largura responsiva)."""
+    """Default screen AlertDialog (scrollable, responsive width)."""
     page.show_dialog(
         ft.AlertDialog(
             modal=True,
@@ -165,13 +167,13 @@ def dialogo(page, titulo: str, conteudo, acoes):
 
 
 def rotulo_campo(texto: str) -> ft.Text:
-    """Rótulo acima de seletores visuais (data/hora/chips)."""
+    """Label above visual pickers (date/time/chips)."""
     return ft.Text(texto, size=12.5, weight=ft.FontWeight.W_600,
                    color=ft.Colors.ON_SURFACE_VARIANT)
 
-# ----------------------------------------------------------------- peças
+# ----------------------------------------------------------------- pieces
 def _cor_sobre(cor_hex: str) -> str:
-    """Preto ou branco, o que tiver mais contraste sobre a cor dada."""
+    """Black or white, whichever contrasts more on the given color."""
     try:
         h = str(cor_hex).lstrip("#")
         r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
@@ -182,7 +184,7 @@ def _cor_sobre(cor_hex: str) -> str:
 
 
 def selo(icone, cor=None, tamanho=42) -> ft.Container:
-    """Ícone em quadrado arredondado (cor de matéria/módulo)."""
+    """Icon in a rounded square (subject/module color)."""
     return ft.Container(
         width=tamanho, height=tamanho,
         border_radius=RAIO,
@@ -197,14 +199,14 @@ def selo(icone, cor=None, tamanho=42) -> ft.Container:
 
 
 def pontinho(cor: str, tamanho: int = 10) -> ft.Container:
-    """Pontinho da cor da matéria (identidade fixa em todo o app)."""
+    """Subject-color dot (fixed identity across the app)."""
     return ft.Container(width=tamanho, height=tamanho,
                         border_radius=tamanho / 2, bgcolor=cor)
 
 
 def cabecalho(icone, titulo_texto: str, subtitulo: str = "",
               cor=None, acoes=None) -> ft.Row:
-    """Título da tela: 24 semibold + subtítulo cinza; selo discreto."""
+    """Screen title: 24 semibold + gray subtitle; discreet badge."""
     textos = [ft.Text(titulo_texto, size=24, weight=ft.FontWeight.W_600)]
     if subtitulo:
         textos.append(
@@ -224,13 +226,13 @@ def cabecalho(icone, titulo_texto: str, subtitulo: str = "",
 
 
 def titulo_secao(texto: str) -> ft.Text:
-    """Cabeçalho de seção: 13 maiúsculas espaçadas em cinza."""
+    """Section header: 13 spaced uppercase in gray."""
     return ft.Text(texto.upper(), size=13, weight=ft.FontWeight.BOLD,
                    color=ft.Colors.ON_SURFACE_VARIANT)
 
 
 def cartao(conteudo, col=None, padding=16, on_click=None) -> ft.Card:
-    """Cartão Dark+: superfície #252526, borda 1px, raio 12, sem sombra."""
+    """Dark+ card: #252526 surface, 1px border, radius 12, no shadow."""
     return ft.Card(
         col=col,
         elevation=0,
@@ -247,7 +249,7 @@ def cartao(conteudo, col=None, padding=16, on_click=None) -> ft.Card:
 def estado_vazio(icone, titulo_texto: str, texto: str,
                  rotulo_botao: str = "", ao_clicar=None,
                  templates=None) -> ft.Container:
-    """Estado vazio nunca é beco: benefício + 1 ação (+ templates)."""
+    """Empty state is never a dead end: benefit + 1 action (+ templates)."""
     controles = [
         ft.Container(
             width=72, height=72, border_radius=36,
@@ -265,7 +267,7 @@ def estado_vazio(icone, titulo_texto: str, texto: str,
         controles.append(botao_primario(rotulo_botao, ft.Icons.ADD,
                                         ao_clicar))
     if templates:
-        # templates: lista de (rotulo, ao_clicar)
+        # templates: list of (label, on_click)
         controles.append(
             ft.Row(
                 controls=[
@@ -287,10 +289,10 @@ def estado_vazio(icone, titulo_texto: str, texto: str,
 
 
 def campo_texto(rotulo: str, **kwargs) -> ft.TextField:
-    """Campo preenchido (token `campo`) cujo ERRO LIMPA ao digitar.
-
-    Corrige o bug do erro vermelho persistente: qualquer on_change do
-    chamador é preservado e executado depois da limpeza.
+    """Filled field (`campo` token) whose ERROR CLEARS while typing.
+    
+    Fixes the persistent red-error bug: any caller on_change is
+    preserved and runs after the clearing.
     """
     kwargs.setdefault("border_radius", RAIO)
     kwargs.setdefault("filled", True)
@@ -309,23 +311,23 @@ def campo_texto(rotulo: str, **kwargs) -> ft.TextField:
 
 
 def erro_campo(campo: ft.TextField, mensagem: str):
-    """Mostra erro de validação (some sozinho quando a pessoa digita)."""
+    """Show a validation error (clears itself when the person types)."""
     campo.error = mensagem
     _atualizar_seguro(campo)
-    # focus() é corrotina no Flet 1.1.4; sem page.run_task aqui, o erro
-    # visível + limpar ao digitar já resolve sem roubar o foco.
+    # focus() is a coroutine in Flet 1.1.4; without page.run_task here, the
+    # visible error + clear-on-type already fixes it without stealing focus.
 
 
 def botao_primario(rotulo: str, icone, on_click, expand=None):
-    # NUNCA passar expand=False: o cliente Flet envolve qualquer
-    # expand não-nulo em Expanded (flex 0), que é inválido dentro de
-    # Row(wrap=True) e vira o bloco cinza gigante (ErrorWidget).
+    # NEVER pass expand=False: the Flet client wraps any
+    # non-null expand in Expanded (flex 0), which is invalid inside
+    # Row(wrap=True) and becomes the giant gray block (ErrorWidget).
     kwargs = {"expand": expand} if expand else {}
     return ft.FilledButton(rotulo, icon=icone, on_click=on_click,
                            height=50, **kwargs)
 
 
-# Compatibilidade com o nome antigo usado nas telas.
+# Compatibility with the old name used by screens.
 botao_principal = botao_primario
 
 
@@ -341,17 +343,27 @@ def chip_filtro(rotulo: str, selecionado: bool, on_click,
     )
 
 
+def _fracao(valor) -> float:
+    try:
+        numero = float(valor or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(numero):
+        return 1.0 if numero > 0 else 0.0
+    return max(0.0, min(1.0, numero))
+
+
 def barra_progresso(valor: float, cor=None, altura: int = 8) -> ft.ProgressBar:
-    """valor entre 0 e 1 (limitado aqui para nunca quebrar o layout)."""
-    valor = max(0.0, min(1.0, float(valor or 0)))
+    """value between 0 and 1 (clamped here so layout never breaks)."""
+    valor = _fracao(valor)
     return ft.ProgressBar(value=valor, bar_height=altura,
                           border_radius=altura / 2, color=cor)
 
 
 def anel_progresso(valor: float, rotulo: str = "", tamanho: int = 64,
                    cor=None) -> ft.Stack:
-    """Anel de progresso com rótulo central (ex.: '75%')."""
-    valor = max(0.0, min(1.0, float(valor or 0)))
+    """Progress ring with a center label (e.g. '75%')."""
+    valor = _fracao(valor)
     return ft.Stack(
         controls=[
             ft.ProgressRing(value=valor, width=tamanho, height=tamanho,
@@ -370,7 +382,7 @@ def anel_progresso(valor: float, rotulo: str = "", tamanho: int = 64,
 
 def item_lista(titulo: str, subtitulo: str = "", icone=None, cor=None,
                trailing=None, on_click=None, leading=None) -> ft.Container:
-    """Linha de lista clicável (hubs, configurações): ícone, textos, chevron."""
+    """Clickable list row (hubs, settings): icon, texts, chevron."""
     if leading is None and icone is not None:
         leading = selo(icone, cor, 42)
     textos = [ft.Text(titulo, size=15.5, weight=ft.FontWeight.W_600)]
@@ -397,12 +409,16 @@ def item_lista(titulo: str, subtitulo: str = "", icone=None, cor=None,
 
 
 def lista_itens(itens, limite: int = 50) -> ft.Card:
-    """Cartão com itens separados por divisória suave, paginado.
-
-    Listas longas mostram `limite` itens e um botão "Mostrar mais"
-    (nunca despeja centenas de controles de uma vez na tela).
+    """Card with items split by a soft divider, paginated.
+    
+    Long lists show `limite` items and a "Mostrar mais" button
+    (never dumps hundreds of controls on screen at once).
     """
     itens = list(itens)
+    try:
+        limite = 50 if limite is None else max(1, int(limite))
+    except (TypeError, ValueError):
+        limite = 50
     coluna = ft.Column(controls=[], spacing=0, tight=True)
     visiveis = {"quantidade": min(limite, len(itens))}
 
@@ -430,16 +446,16 @@ def lista_itens(itens, limite: int = 50) -> ft.Card:
 
 def caixa(rotulo: str, value: bool = False, on_change=None,
           scale: float = 1.15) -> ft.Checkbox:
-    """Checkbox com alvo de toque de 48 e rótulo p/ leitor de tela."""
+    """Checkbox with a 48 touch target and a screen-reader label."""
     return ft.Checkbox(value=value, on_change=on_change, scale=scale,
                        width=48, height=48, semantics_label=rotulo,
                        tooltip=rotulo)
 
 
 def seletor_cor(atual: str, ao_escolher, cores=None) -> ft.Row:
-    """Cores grandes (48dp) com nome visível e marca na escolhida.
-
-    ao_escolher(cor) recebe a cor da paleta (valor gravado no banco).
+    """Large colors (48dp) with a visible name and a mark on the chosen one.
+    
+    ao_escolher(cor) receives the palette color (value stored in the DB).
     """
     cores = cores or tema.CORES_MATERIA
     botoes = []
@@ -469,10 +485,10 @@ def seletor_cor(atual: str, ao_escolher, cores=None) -> ft.Row:
 
 
 def tela(controls, spacing=16) -> ft.Column:
-    """Coluna rolável da tela (expand para ocupar a área de conteúdo).
-
-    Filhos diretos nunca levam expand (altura ilimitada no scroll) e
-    as colunas internas são tight — padrão auditado nos testes.
+    """Scrollable screen column (expand to fill the content area).
+    
+    Direct children never get expand (unbounded height in scroll) and
+    inner columns are tight — pattern audited in tests.
     """
     return ft.Column(controls=controls, spacing=spacing,
                      scroll=ft.ScrollMode.AUTO, expand=True,

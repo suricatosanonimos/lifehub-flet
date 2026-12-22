@@ -3,8 +3,12 @@
 ## Data safety (segurança dos dados)
 
 - O app coleta ou compartilha dados do usuário? **Não coleta.**
-  Tudo fica em banco SQLite no aparelho; não há conta nem servidor nosso.
-- Dados criptografados em trânsito? Não se aplica (sem coleta). As únicas
+  Tudo fica em banco local **cifrado** (AES-256-GCM, chave no
+  armazenamento seguro do Android, PIN opcional) no aparelho; não há
+  conta nem servidor nosso. Permissões mínimas justificadas em
+  `permissoes.md` (5, sem localização/câmera/armazenamento).
+- Dados criptografados em trânsito? Não se aplica (sem coleta); em
+  repouso, sim (acima). As únicas
   conexões são iniciadas pelo usuário: clima (Open-Meteo, envia o nome da
   cidade configurada) e assistente de IA opcional (envia o texto da
   conversa ao provedor escolhido, com a chave do próprio usuário).

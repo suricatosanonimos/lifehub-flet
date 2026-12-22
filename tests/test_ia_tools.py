@@ -1,4 +1,4 @@
-"""Testes das ferramentas MCP e do chat de IA (sem chamar API real)."""
+"""MCP tools and AI chat tests (without calling a real API)."""
 
 import os
 import sys
@@ -101,7 +101,7 @@ class TestConfig(unittest.TestCase):
         with tempfile.TemporaryDirectory() as pasta:
             banco = Banco(os.path.join(pasta, "t.db"))
             banco.salvar_config("ia_provedor", "gpt")
-            banco.salvar_config("ia_provedor", "gemini")  # sobrescreve
+            banco.salvar_config("ia_provedor", "gemini")  # overwrites
             self.assertEqual(banco.obter_config("ia_provedor"), "gemini")
             self.assertEqual(banco.obter_config("nada", "padrao"), "padrao")
             banco.conexao.close()

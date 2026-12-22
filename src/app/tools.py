@@ -1,25 +1,26 @@
-"""Ferramentas do Meu Dia chamáveis pela IA (estrutura preparada p/ MCP).
+"""Meu Dia tools callable by the AI (structure ready for MCP).
 
-Cada ferramenta tem nome, descrição, parâmetros e a função que a executa
-sobre o banco local. Nesta versão o assistente de IA usa esse registro
-diretamente; expor como servidor MCP completo é o próximo passo.
+Each tool has a name, description, parameters and the function that
+executes it over the local database. In this version the AI
+assistant uses this registry directly; exposing a full MCP server
+is the next step.
 
-Fase 3: baralhos/matérias/hábitos/resumo da semana entraram, e
-criar tarefa/nota/flashcard aceita matéria/baralho pelo NOME (o modelo
-não conhece ids). Retornos são sempre serializáveis em JSON e nunca
-incluem a API key nem configurações.
+Phase 3: decks/subjects/habits/week summary joined, and creating a
+task/note/flashcard accepts subject/deck by NAME (the model does
+not know ids). Returns are always JSON-serializable and never
+include the API key or settings.
 """
 
 from datetime import date
 
-# Teto de itens por listagem: o resultado volta para o modelo (custa
-# tokens e pode estourar o contexto); quem precisa de mais, filtra.
+# Per-listing item ceiling: the result goes back to the model (costs
+# tokens and can overflow context); whoever needs more, filters.
 LIMITE_LISTAGEM = 30
 
 
 def registro(banco) -> dict:
     def materia_por_nome(nome):
-        if not nome:
+        if not str(nome or "").strip():
             return None
         for materia in banco.listar_materias(incluir_arquivadas=True):
             if materia["nome"].lower() == str(nome).strip().lower():
@@ -27,7 +28,7 @@ def registro(banco) -> dict:
         return banco.criar_materia(str(nome).strip())
 
     def baralho_por_nome(nome, materia_id=None):
-        if not nome:
+        if not str(nome or "").strip():
             return None
         for baralho in banco.listar_baralhos(incluir_arquivados=True):
             if baralho["nome"].lower() == str(nome).strip().lower():
@@ -141,8 +142,8 @@ def registro(banco) -> dict:
                          "(dia AAAA-MM-DD).",
             "parametros": {"titulo": "título", "dia": "AAAA-MM-DD",
                            "hora": "HH:MM"},
-            "executar": lambda titulo, dia, hora="": banco.criar_evento(
-                titulo, date.fromisoformat(dia), hora),
+            "executar": lambda titulo, dia, hora="": _criar_evento(
+                banco, titulo, dia, hora),
         },
         "criar_objetivo": {
             "descricao": "Cria um objetivo de curto, médio (medio) ou "
@@ -180,6 +181,15 @@ def registro(banco) -> dict:
             "executar": resumo_semana,
         },
     }
+
+
+def _criar_evento(banco, titulo, dia, hora=""):
+    try:
+        dia = date.fromisoformat(str(dia).strip())
+    except (TypeError, ValueError):
+        raise ValueError(
+            "Data do compromisso inválida; use AAAA-MM-DD.") from None
+    return banco.criar_evento(titulo, dia, hora)
 
 
 def _registrar_habito(banco, nome):

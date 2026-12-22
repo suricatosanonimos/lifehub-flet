@@ -1,15 +1,15 @@
-"""Flashcards completos (fase 3): baralhos por matéria/idioma,
-fila do dia, revisão SRS com 4 botões mostrando o intervalo,
-criar/editar/excluir cartão e baralho, importar colando
-"frente;verso", gerar por IA e baralhos-modelo no estado vazio.
+"""Full flashcards (phase 3): decks by subject/language, today's
+queue, SRS review with 4 buttons showing the interval,
+create/edit/delete card and deck, import by pasting
+"front;back", generate via AI and template decks in the empty state.
 
-Layout seguro: nada de expand (nem False) dentro de Row(wrap=True) —
-o cliente Flet envolve expand não-nulo em Expanded, inválido no Wrap,
-e o ErrorWidget cinza gigante escondia a lista. Colunas internas
-tight dentro da coluna rolável; cartão de revisão com altura mínima
-flexível (texto longo cresce, a tela rola).
-O estado da sessão vive fora da tela (layout.EstadoApp.flashcards),
-então girar/trocar de aba não perde o cartão atual.
+Safe layout: no expand (not even False) inside Row(wrap=True) —
+the Flet client wraps non-null expand in Expanded, invalid in Wrap,
+and the giant gray ErrorWidget hid the list. Tight inner columns
+inside the scrollable column; review card with flexible minimum
+height (long text grows, the screen scrolls).
+Session state lives outside the screen (layout.EstadoApp.flashcards),
+so rotating/switching tabs does not lose the current card.
 """
 
 import threading
@@ -27,11 +27,11 @@ CORES_QUALIDADE = [tema.VERMELHO, tema.ACENTO, tema.VERDE_OK,
 
 
 def _em_thread(page, trabalho, ao_terminar):
-    """Roda trabalho() fora da UI; ao_terminar(resultado, erro)."""
+    """Run trabalho() off the UI; ao_terminar(result, error)."""
     def executar():
         try:
             resultado, erro = trabalho(), None
-        except Exception as exc:  # devolve p/ UI mostrar
+        except Exception as exc:  # hand back for the UI to show
             resultado, erro = None, exc
         try:
             ao_terminar(resultado, erro)
@@ -48,8 +48,8 @@ def _em_thread(page, trabalho, ao_terminar):
 def tela_flashcards(page, banco, atualizar, estado=None,
                     navegar=None) -> ft.Column:
     estado = estado if estado is not None else {}
-    estado.setdefault("vista", None)       # revisar | baralhos | baralho
-    estado.setdefault("baralho_id", None)  # detalhe aberto (-1 = sem baralho)
+    estado.setdefault("vista", None)       # review | decks | deck
+    estado.setdefault("baralho_id", None)  # open detail (-1 = no deck)
     estado.setdefault("filtro_materia", None)
     estado.setdefault("fila", [])
     estado.setdefault("indice", 0)
@@ -64,7 +64,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
         incluir_arquivadas=True)}
     area = ft.Column(spacing=14, tight=True)
 
-    # ---------------------------------------------------------- sessão
+    # ---------------------------------------------------------- session
     def iniciar_sessao(baralho_id=None, materia_id=None, adiantado=False):
         if adiantado:
             cartoes = banco.listar_flashcards(baralho_id=baralho_id,
@@ -106,7 +106,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             estado["busca_cartao"] = ""
         redesenhar()
 
-    # ---------------------------------------------------------- diálogos
+    # ---------------------------------------------------------- dialogs
     def editor_baralho(baralho=None):
         campo_nome = comp.campo_texto(
             "Nome do baralho", value=baralho["nome"] if baralho else "",
@@ -292,11 +292,12 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             if not (campo.value and campo.value.strip()):
                 comp.erro_campo(campo, "Cole o texto antes de gerar.")
                 return
-            provedor = banco.obter_config("ia_provedor", "gemini")
-            chave = banco.obter_config("ia_chave", "").strip()
+            provedor, chave, modelo = ia.configuracao(banco)
             if not chave:
-                status.value = ("Configure sua API key em Mais → "
-                                "Configurações → IA e API.")
+                status.value = (
+                    f"Falta a chave do {ia.nome_provedor(provedor)}. "
+                    "Cole em Mais → Configurações → IA e API e use "
+                    "“Testar conexão”.")
                 page.update()
                 return
             progresso.visible = True
@@ -307,7 +308,8 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             texto, qtd = campo.value, quantidade["valor"]
 
             def trabalho():
-                return ia.gerar_flashcards(provedor, chave, texto, qtd)
+                return ia.gerar_flashcards(provedor, chave, texto, qtd,
+                                           modelo=modelo)
 
             def terminou(cartoes, erro):
                 progresso.visible = False
@@ -361,13 +363,13 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                              color=ft.Colors.ON_ERROR,
                              on_click=lambda e: excluir(False))])
 
-    # ---------------------------------------------------------- revisão
+    # ---------------------------------------------------------- review
     def _vista_revisar():
         fila = estado["fila"]
         if estado["concluida"] or estado["indice"] >= len(fila):
             return _sessao_concluida()
         cartao = banco.obter_flashcard(fila[estado["indice"]])
-        if cartao is None:  # excluído no meio da sessão
+        if cartao is None:  # deleted mid-session
             estado["indice"] += 1
             return _vista_revisar()
         virado = estado["virado"]
@@ -392,7 +394,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
             if qualidade >= 2:
                 estado["acertos"] += 1
             if qualidade == 0:
-                # De novo: volta no fim da fila desta sessão.
+                # Again: goes to the end of this session's queue.
                 estado["fila"] = fila + [cartao["id"]]
             estado["indice"] += 1
             estado["virado"] = False
@@ -556,7 +558,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                 padding=24),
         ]
 
-    # ---------------------------------------------------------- baralhos
+    # ---------------------------------------------------------- decks
     def _numeros_baralho(baralho):
         def numero(valor, rotulo, cor):
             return ft.Column(controls=[
@@ -796,7 +798,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
         ], spacing=10, tight=True)))
         return controles
 
-    # ---------------------------------------------------------- detalhe
+    # ---------------------------------------------------------- detail
     def _vista_baralho():
         baralho_id = estado["baralho_id"]
         if baralho_id and baralho_id > 0:
@@ -849,7 +851,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
                 pass
 
         def ao_digitar(e):
-            # Filtra ao digitar, sem reconstruir a tela (foco fica).
+            # Filter while typing, without rebuilding the screen (focus stays).
             anterior = estado.pop("_timer_busca_cartao", None)
             if anterior is not None:
                 anterior.cancel()
@@ -912,7 +914,7 @@ def tela_flashcards(page, banco, atualizar, estado=None,
         ]
         return controles
 
-    # ---------------------------------------------------------- montagem
+    # ---------------------------------------------------------- layout
     def _conteudo():
         resumo = banco.resumo_fila()
         vista = estado["vista"]

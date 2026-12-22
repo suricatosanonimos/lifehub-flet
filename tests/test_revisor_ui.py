@@ -1,13 +1,13 @@
-"""Testes da revisão de UI: bloco cinza (expand em Wrap), contraste,
-dropdown com item arquivado, celebração de hábito, finanças visíveis,
-lembretes ao arquivar/desfazer e botão voltar do Android."""
+"""UI review tests: gray block (expand in Wrap), contrast, dropdown
+with an archived item, habit celebration, visible finances,
+reminders on archive/undo and the Android back button.
+"""
 
 import os
 import sys
 import tempfile
 import unittest
 from datetime import date, timedelta
-from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -94,7 +94,7 @@ def rotulos_botoes(tela):
 
 
 def problemas_layout(raiz):
-    """Padrões que viram bloco cinza (ErrorWidget) no Flutter."""
+    """Patterns that become the gray block (ErrorWidget) in Flutter."""
     problemas = []
 
     def andar(controle, em_scroll=False):
@@ -223,7 +223,7 @@ class TestBlocoCinza(Base):
             for nome, tela in self.telas(page).items():
                 self.assertEqual(problemas_layout(tela), [],
                                  f"{nome} com dados {largura}x{altura}")
-            # limpa para a próxima largura não duplicar a semeadura
+            # clear so the next width does not duplicate the seeding
             self.banco.fechar()
             self.tmp.cleanup()
             self.setUp()
@@ -239,7 +239,7 @@ class TestFlashcards(Base):
         self.assertIn("Novo baralho", rotulos)
         self.assertIn("Novo cartão", rotulos)
         self.assertTrue(any(r.startswith("Ver cartões") for r in rotulos))
-        self.assertIn("go?", textos(tela))  # todos os cartões visíveis
+        self.assertIn("go?", textos(tela))  # all cards visible
         self.assertIn("solto?", textos(tela))
         tooltips = [c.tooltip for c in arvore(tela)
                     if isinstance(c, ft.IconButton)]
@@ -310,7 +310,7 @@ class TestHabitosFinancas(Base):
         self.assertIn("Editar lançamento", tooltips)
         self.assertIn("Excluir lançamento", tooltips)
         self.assertIn("Editar conta", tooltips)
-        # Nova conta abre o editor com saldo inicial
+        # New account opens the editor with an opening balance
         botao = next(c for c in arvore(tela)
                      if isinstance(c, ft.FilledButton)
                      and c.content == "Nova conta")
@@ -428,7 +428,7 @@ class TestLembretesVoltar(Base):
 
     def test_voltar_android_pilha_e_subvistas(self):
         estado = layout.EstadoApp()
-        self.assertFalse(layout.tratar_voltar(estado))  # raiz: sai
+        self.assertFalse(layout.tratar_voltar(estado))  # root: leave
         estado.pilha.abrir("flashcards", "Flashcards")
         estado.flashcards["vista"] = "baralho"
         self.assertTrue(layout.tratar_voltar(estado))

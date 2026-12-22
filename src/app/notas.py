@@ -1,10 +1,10 @@
-"""Notas / biblioteca (fase 3): editor título+corpo com autosave,
-busca, fixar, tags, matéria, templates, Markdown leve
-(editar/visualizar com ft.Markdown) e arquivar.
+"""Notes / library (phase 3): title+body editor with autosave,
+search, pin, tags, subject, templates, light Markdown
+(edit/preview with ft.Markdown) and archive.
 
-O editor é uma vista interna da tela (estado fora da árvore), não um
-diálogo apertado: título grande, barra de formatação que insere a
-sintaxe Markdown e salvamento automático ao digitar (debounce).
+The editor is an inner view of the screen (state outside the tree),
+not a cramped dialog: large title, formatting bar inserting
+Markdown syntax and automatic saving while typing (debounce).
 """
 
 import re
@@ -38,7 +38,7 @@ def _palavras(texto: str) -> int:
 
 
 def _obter_nota(banco, nota_id):
-    """Nota pelo id (None se não existe), sem depender de um método."""
+    """Note by id (None if missing), without depending on a method."""
     try:
         return banco.obter_nota(nota_id)
     except Exception:
@@ -49,14 +49,14 @@ def _obter_nota(banco, nota_id):
 
 
 class AutosaveNota:
-    """Autosave com geração + lock: edição nova nunca é sobrescrita.
-
-    Cada edição agenda uma gravação com um número de geração. Se uma
-    gravação antiga acorda depois de uma edição mais nova (timer da
-    tela anterior, gravação lenta no banco), ela é descartada — quem
-    grava é a mais nova. O lock serializa gravações simultâneas, e
-    falha é reportada em ao_terminar(erro), nunca silenciosa.
-    Vive no estado da tela (sobrevive a redesenhar/trocar de aba).
+    """Autosave with generation + lock: a newer edit is never overwritten.
+    
+    Each edit schedules a write with a generation number. If an old
+    write wakes after a newer edit (previous screen's timer, slow DB
+    write), it is discarded — the newest one writes. The lock
+    serializes simultaneous writes, and failure is reported via
+    ao_terminar(erro), never silently.
+    Lives in screen state (survives redraw/tab switch).
     """
 
     def __init__(self, atraso: float = 1.2):
@@ -85,24 +85,24 @@ class AutosaveNota:
         timer.start()
 
     def agora(self, gravar, ao_terminar=None) -> bool:
-        """Grava já (voltar/trocar de modo); False se falhou."""
+        """Write now (back/switch mode); False if it failed."""
         return self._executar(self._nova_geracao(), gravar, ao_terminar)
 
     def cancelar(self):
-        """Descarta gravação pendente (ex.: nota acabou de ser excluída)."""
+        """Discard a pending write (e.g. note just deleted)."""
         self._nova_geracao()
 
     def _executar(self, geracao, gravar, ao_terminar) -> bool:
         erro = None
         with self._lock:
             if geracao != self._geracao:
-                return True  # vencida: a edição nova grava depois
+                return True  # stale: the newer edit writes later
             try:
                 gravar()
             except Exception as exc:
                 erro = exc
         if geracao != self._geracao:
-            return erro is None  # edição nova já assumiu o status
+            return erro is None  # newer edit already took over the status
         if ao_terminar is not None:
             ao_terminar(erro)
         return erro is None
@@ -115,7 +115,7 @@ def tela_notas(page, banco, atualizar, estado=None,
     estado.setdefault("materia_id", None)
     estado.setdefault("tag", "")
     estado.setdefault("arquivadas", False)
-    estado.setdefault("editando_id", None)  # None=lista, 0=nova, id=nota
+    estado.setdefault("editando_id", None)  # None=list, 0=new, id=note
     estado.setdefault("modo", "editar")
     area = ft.Column(spacing=14, tight=True)
     autosave = estado.setdefault("_autosave", AutosaveNota())
@@ -140,17 +140,18 @@ def tela_notas(page, banco, atualizar, estado=None,
 
     if estado.get("abrir_nova"):
         estado.pop("abrir_nova")
-        # abertura adiada para depois da montagem inicial
+        # opening deferred until after the initial build
         estado["editando_id"] = 0
     if estado["editando_id"] == 0:
         nota_id = banco.criar_nota(
             "", "", materia_id=estado.get("materia_preset"))
         estado.update(editando_id=nota_id, nova_id=nota_id)
 
-    # ---------------------------------------------------------- lista
+    # ---------------------------------------------------------- list
     def _resultados_notas():
-        """Só os cartões/estado vazio — a busca redesenha só isto,
-        sem reconstruir o campo (que perderia foco/cursor ao digitar)."""
+        """Only the cards/empty state — search redraws just this,
+        without rebuilding the field (which would lose focus/cursor).
+        """
         notas = banco.buscar_notas(
             estado["busca"], materia_id=estado["materia_id"],
             tag=estado["tag"], incluir_arquivadas=estado["arquivadas"])
@@ -263,7 +264,7 @@ def tela_notas(page, banco, atualizar, estado=None,
         def desenhar_resultados():
             resultados.controls = _resultados_notas()
             try:
-                resultados.page  # fora da página (outra aba): não mexe
+                resultados.page  # off-page (another tab): do not touch
             except Exception:
                 return
             try:
@@ -279,7 +280,7 @@ def tela_notas(page, banco, atualizar, estado=None,
             desenhar_resultados()
 
         def ao_digitar(e):
-            # Debounce: espera parar de digitar, sem perder o foco.
+            # Debounce: wait for typing to stop, without losing focus.
             timer = estado.get("_busca_timer")
             if timer is not None:
                 timer.cancel()
@@ -410,9 +411,9 @@ def tela_notas(page, banco, atualizar, estado=None,
         atualizar_contador()
 
         def salvar(agora=False) -> bool:
-            # Snapshot do momento da edição: a gravação atrasada não
-            # lê campos de uma tela já redesenhada, e a geração do
-            # AutosaveNota descarta snapshot vencido por edição nova.
+            # Snapshot from edit time: the delayed write does not
+            # read fields from an already-redrawn screen, and AutosaveNota's
+            # generation discards a snapshot made stale by a newer edit.
             foto = {
                 "titulo": campo_titulo.value or "",
                 "conteudo": campo_corpo.value or "",
@@ -428,8 +429,8 @@ def tela_notas(page, banco, atualizar, estado=None,
 
             def terminou(erro):
                 if erro is not None:
-                    # Falha nunca é silenciosa: status + aviso, e o
-                    # texto continua na tela para tentar de novo.
+                    # Failure is never silent: status + notice, and the
+                    # text stays on screen to try again.
                     status.value = ("Não consegui salvar — continue "
                                     "editando ou volte para tentar "
                                     "de novo.")
@@ -457,7 +458,7 @@ def tela_notas(page, banco, atualizar, estado=None,
             atualizar_contador()
             salvar()
 
-        # campo_texto já limpa erro ao digitar; encadeia o autosave.
+        # campo_texto already clears the error while typing; chain autosave.
         for campo in (campo_titulo, campo_corpo, campo_tags):
             anterior = campo.on_change
 
@@ -471,12 +472,12 @@ def tela_notas(page, banco, atualizar, estado=None,
 
         def voltar(e=None):
             if not salvar(agora=True):
-                return  # fica no editor: o aviso já explicou o erro
+                return  # stay in the editor: the notice already explained the error
             atual = _obter_nota(banco, nota_id)
             if estado.get("nova_id") == nota_id and atual \
                     and atual["titulo"] == "Sem título" \
                     and not (atual["conteudo"] or "").strip():
-                banco.excluir_nota(nota_id)  # nota vazia não polui
+                banco.excluir_nota(nota_id)  # empty note does not pollute
             estado.update(editando_id=None, nova_id=None)
             redesenhar()
 
@@ -503,7 +504,7 @@ def tela_notas(page, banco, atualizar, estado=None,
 
         def trocar_modo(e):
             if not salvar(agora=True):
-                redesenhar()  # mantém o modo atual, sem perder o texto
+                redesenhar()  # keep the current mode, without losing the text
                 return
             estado["modo"] = list(e.control.selected or ["editar"])[0]
             redesenhar()

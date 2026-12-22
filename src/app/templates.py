@@ -1,11 +1,11 @@
-"""Templates iniciais opcionais (onboarding, estados vazios, estudos).
+"""Optional starter templates (onboarding, empty states, studies).
 
-Tudo editável/apagável depois; aplicar de novo não duplica o que já
-existe com o mesmo nome. Nenhum dado pessoal.
+Everything editable/deletable later; applying again does not
+duplicate what already exists under the same name. No personal data.
 
-Fase 3: baralhos-modelo por matéria/idioma, notas-modelo (resumo de
-aula, erros da prova, lista, plano de estudo…) e templates de matéria
-completa (matéria + baralho-modelo + nota-modelo num toque).
+Phase 3: template decks by subject/language, template notes (class
+summary, exam mistakes, list, study plan…) and full-subject
+templates (subject + template deck + template note in one tap).
 """
 
 from app import tema
@@ -46,7 +46,7 @@ _VERBOS = [
     ("find → ? (passado)", "found"),
 ]
 
-# chave -> (nome do baralho, matéria, tipo, cor_idx, descrição, cartões)
+# key -> (deck name, subject, type, cor_idx, description, cards)
 BARALHOS_MODELO = {
     "ingles_verbos": (
         "Inglês — verbos irregulares", "Inglês", "idioma", 2,
@@ -129,7 +129,7 @@ BARALHOS_MODELO = {
         ]),
 }
 
-# chave -> (título, tags, corpo markdown)
+# key -> (title, tags, markdown body)
 NOTAS_MODELO = {
     "resumo_aula": (
         "Resumo de aula", "resumo", 
@@ -164,7 +164,7 @@ NOTAS_MODELO = {
         "- [ ] \n"),
 }
 
-# chave -> (rótulo, matéria, tipo, cor_idx, baralho_modelo, nota_modelo)
+# key -> (label, subject, type, cor_idx, template deck, template note)
 MATERIAS_MODELO = {
     "ingles": ("Inglês completo", "Inglês", "idioma", 2,
                "ingles_verbos", "vocabulario"),
@@ -180,7 +180,7 @@ MATERIAS_MODELO = {
 
 
 def aplicar_baralho_modelo(banco, chave: str) -> int | None:
-    """Cria matéria+baralho+cartões do modelo (sem duplicar)."""
+    """Create the template's subject+deck+cards (without duplicating)."""
     modelo = BARALHOS_MODELO.get(chave)
     if modelo is None:
         return None
@@ -207,7 +207,7 @@ def aplicar_nota_modelo(banco, chave: str, materia_id=None) -> int | None:
 
 
 def aplicar_materia_modelo(banco, chave: str) -> int | None:
-    """Matéria + baralho-modelo + nota-modelo ligados, num toque."""
+    """Subject + template deck + template note linked, in one tap."""
     modelo = MATERIAS_MODELO.get(chave)
     if modelo is None:
         return None
@@ -223,7 +223,7 @@ def aplicar_materia_modelo(banco, chave: str) -> int | None:
 
 
 def aplicar_templates(banco, quais) -> list:
-    """Aplica os templates escolhidos; devolve os nomes aplicados."""
+    """Apply the chosen templates; return the applied names."""
     aplicados = []
     quais = set(quais or [])
     if "materias" in quais:

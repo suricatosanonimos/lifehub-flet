@@ -1,16 +1,16 @@
-"""Pomodoro / Foco configurável (fase 3).
+"""Configurable Pomodoro / Focus (phase 3).
 
-Presets (15/3, 25/5, 50/10, 90/20) + duração livre por roda
-horas/minutos, pausa curta/longa e ciclos configuráveis, associação
-a tarefa e matéria, meta diária, histórico de sessões, heatmap de
-dias focados, sino + vibração ao terminar (app/audio.py) e ruído
-branco/rosa/marrom em loop local durante o foco.
+Presets (15/3, 25/5, 50/10, 90/20) + free duration via hours/minutes
+wheel, configurable short/long break and cycles, task and subject
+association, daily goal, session history, focused-days heatmap,
+bell + vibration on finish (app/audio.py) and local looping
+white/pink/brown noise during focus.
 
-Timer por deadline (relógio), estado fora da tela: trocar de aba ou
-girar não mata nem duplica. Com o app fechado, quem avisa o fim é a
-notificação nativa agendada no início (som do sistema); com o app
-aberto, toca o sino gerado e a notificação pendente é cancelada
-para não duplicar.
+Deadline-based timer (clock), state outside the screen: switching
+tabs or rotating neither kills nor duplicates it. With the app
+closed, the native notification scheduled at start announces the
+end (system sound); with the app open, the generated bell plays and
+the pending notification is cancelled so it does not duplicate.
 """
 
 import threading
@@ -35,14 +35,14 @@ ROTULOS_RUIDO = [("nenhum", "Sem ruído"), ("branco", "Branco"),
 
 
 def duracao_fase(config: dict, fase: str) -> int:
-    """Segundos da fase (foco | pausa | pausa_longa)."""
+    """Phase seconds (foco | pausa | pausa_longa)."""
     chave = {"foco": "foco_minutos", "pausa": "pausa_minutos",
              "pausa_longa": "pausa_longa_minutos"}[fase]
     return int(config[chave]) * 60
 
 
 def proxima_fase(fase: str, ciclo: int, config: dict) -> tuple:
-    """(próxima fase, ciclo) — pausa longa a cada N focos."""
+    """(next phase, cycle) — long break every N focuses."""
     if fase == "foco":
         if ciclo >= int(config["ciclos_ate_pausa_longa"]):
             return "pausa_longa", ciclo
@@ -53,21 +53,21 @@ def proxima_fase(fase: str, ciclo: int, config: dict) -> tuple:
 
 
 def salvar_sessao_foco(banco, estado: dict, concluida: bool = False) -> bool:
-    """Grava o foco acumulado da sessão; nunca levanta exceção.
-
-    A tarefa (ou matéria) associada pode ter sido excluída em outra
-    aba durante o foco: sem validar, o INSERT quebrava na chave
-    estrangeira e o fim da fase morria antes do sino/notificação.
-    Aqui a associação morta é descartada e a sessão é salva sem ela.
-    Devolve True se gravou (ou se não havia nada para gravar).
+    """Record the session's accumulated focus; never raises.
+    
+    The associated task (or subject) may have been deleted in another
+    tab during focus: without validating, the INSERT broke on the
+    foreign key and the phase end died before bell/notification.
+    Here the dead association is dropped and the session saved without it.
+    Returns True if it recorded (or if there was nothing to record).
     """
     segundos = int(estado.get("foco_na_sessao") or 0)
     if segundos <= 0:
         return True
     tarefa_id = estado.get("tarefa_id")
     materia_id = estado.get("materia_id")
-    # Valida a associação se o banco expõe a consulta; sem ela, a
-    # tentativa de gravar + fallback abaixo resolve do mesmo jeito.
+    # Validate the association if the DB exposes the query; without it, the
+    # record attempt + fallback below resolves it the same way.
     for campo, metodo in (("tarefa_id", "obter_tarefa"),
                           ("materia_id", "obter_materia")):
         valor = estado.get(campo)
@@ -88,7 +88,7 @@ def salvar_sessao_foco(banco, estado: dict, concluida: bool = False) -> bool:
                 inicio=estado.get("inicio_sessao") or None,
                 tipo="foco", concluida=concluida)
         except Exception:
-            continue  # ex.: excluída entre conferir e gravar
+            continue  # e.g. deleted between checking and recording
         estado["foco_na_sessao"] = 0
         estado["inicio_sessao"] = ""
         return True
@@ -133,8 +133,8 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
         return int(estado["restante"])
 
     def salvar_foco(concluida=False):
-        # Nunca levanta: tarefa excluída durante o foco não pode
-        # matar pausar/pular/fim de fase (sino e notificação).
+        # Never raises: a task deleted during focus must not
+        # kill pause/skip/phase-end (bell and notification).
         salvar_sessao_foco(banco, estado, concluida=concluida)
 
     def agendar_aviso():
@@ -160,28 +160,28 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
         except Exception:
             pass
 
-    # Referências vivas do relógio/anel da ÚLTIMA montagem da tela:
-    # o tick atualiza só esses dois controles, sem reconstruir a tela
-    # inteira nem consultar o banco 2x por segundo.
+    # Live clock/ring references from the LAST screen build:
+    # the tick updates only those two controls, without rebuilding the
+    # whole screen or querying the DB twice a second.
     def atualizar_relogio():
-        """Tick leve: só relógio + anel, e só se a tela está na página.
-
-        Em outra aba os controles estão fora da página: não atualiza
-        nada (e não consulta o banco). O timer segue pelo deadline e
-        o fim da fase avisa do mesmo jeito.
+        """Light tick: only clock + ring, and only if the screen is on the page.
+        
+        On another tab the controls are off-page: update nothing (and do
+        not query the DB). The timer follows the deadline and the phase
+        end still announces the same way.
         """
         relogio = estado.get("_relogio")
         anel = estado.get("_anel")
         if relogio is None or anel is None:
             return
         try:
-            relogio.page  # RuntimeError se fora da página (outra aba)
+            relogio.page  # RuntimeError if off-page (another tab)
         except Exception:
             return
         restante = restante_agora()
         texto = formatar_relogio(restante)
         if relogio.value == texto:
-            return  # mesmo segundo: nada mudou na tela
+            return  # same second: nothing changed on screen
         total = estado.get("_total_fase") or 0
         relogio.value = texto
         anel.value = (restante / total) if total else 0
@@ -213,15 +213,15 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
             terminar_fase()
 
     def terminar_fase():
-        # Nenhum passo pode matar os seguintes: salvar a sessão (ex.:
-        # tarefa excluída no meio), sino, notificação e troca de fase
-        # acontecem sempre, cada um protegido.
+        # No step may kill the following ones: saving the session (e.g.
+        # task deleted midway), bell, notification and phase switch
+        # always happen, each one guarded.
         fase_que_terminou = estado["fase"]
         estado["rodando"] = False
         estado["deadline"] = None
         for passo in (cancelar_aviso, audio.parar_ruido):
             try:
-                passo()  # cancelar: app aberto, sino daqui sem duplicar
+                passo()  # cancel: app open, bell from here without duplicating
             except Exception:
                 pass
         if fase_que_terminou == "foco":
@@ -311,11 +311,11 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
         aplicar_ruido()
         redesenhar()
 
-    # ---------------------------------------------------------- peças
+    # ---------------------------------------------------------- pieces
     def _heatmap():
         dias = banco.minutos_foco_por_dia(84)
         maximo = max([d["minutos"] for d in dias] + [1])
-        # 12 colunas (semanas) x 7 linhas (seg..dom), alinhado à semana.
+        # 12 columns (weeks) x 7 rows (Mon..Sun), week-aligned.
         primeira = dias[0]["data"]
         deslocamento = primeira.weekday()
         celulas = [None] * deslocamento + dias
@@ -365,7 +365,7 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
         relogio = ft.Text(formatar_relogio(restante), size=54,
                           weight=ft.FontWeight.BOLD,
                           text_align=ft.TextAlign.CENTER)
-        # O tick do timer atualiza só estes dois (ver atualizar_relogio).
+        # The timer tick updates only these two (see atualizar_relogio).
         estado["_relogio"] = relogio
         estado["_anel"] = anel
         estado["_total_fase"] = total_fase
@@ -398,7 +398,7 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
             seletor_materia = seletores.dropdown_materia(
                 banco, estado["materia_id"], rotulo="Matéria (opcional)")
         except Exception:
-            # Matéria associada excluída/arquivada não quebra a tela.
+            # Deleted/archived associated subject does not break the screen.
             estado["materia_id"] = None
             seletor_materia = seletores.dropdown_materia(
                 banco, None, rotulo="Matéria (opcional)")
@@ -502,7 +502,7 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
             ], spacing=12, tight=True)),
         ]
 
-        # Presets + duração livre
+        # Presets + free duration
         controles.append(comp.cartao(ft.Column(controls=[
             comp.titulo_secao("Presets"),
             ft.Row(controls=[
@@ -565,7 +565,7 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
                 icone=ft.Icons.FLAG_OUTLINED),
         ], spacing=10, tight=True)))
 
-        # Som, ruído e automações
+        # Sound, noise and automations
         controles.append(comp.cartao(ft.Column(controls=[
             comp.titulo_secao("Som e ruído de fundo"),
             ft.Switch(label="Sino ao terminar (app aberto)",
@@ -625,7 +625,7 @@ def tela_pomodoro(page, banco, atualizar, servico=None, estado=None,
                           auto_foco=bool(e.control.value))),
         ], spacing=8, tight=True)))
 
-        # Histórico + heatmap
+        # History + heatmap
         sessoes = banco.sessoes_foco_detalhadas(12)
         controles.append(comp.cartao(ft.Column(controls=[
             comp.titulo_secao("Dias focados"),

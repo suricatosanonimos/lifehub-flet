@@ -10,7 +10,7 @@ objetivos, finanças pessoais e humor — **offline**, sem cadastro e sem
 nuvem. Feito em [Flet](https://flet.dev) (Python), otimizado para
 **Android** (celular e tablet, vertical e horizontal), com tema escuro
 estilo **VS Code Dark+** e tema claro. Dados salvos em **SQLite local**
-no aparelho; a chave de IA (Gemini/GPT, opcional) fica só no aparelho e
+no aparelho; a chave de IA (Gemini/GPT/Groq/Grok, opcional) fica só no aparelho e
 nunca entra no backup.
 
 > Procurando um **aplicativo de tarefas e hábitos** com **flashcards
@@ -59,7 +59,7 @@ Estudar · Vida · Mais** — e menu lateral no horizontal/tablet.
   receitas, despesas, orçamento), humor, aniversários e vencimentos
   (medicamentos, documentos, garantias) com lembrete.
 - **Mais** — agenda dia/semana/mês com importar/exportar ICS,
-  assistente de IA (Gemini/GPT com a sua chave) e Configurações em
+  assistente de IA (Gemini, GPT, Groq ou Grok com a sua chave; cada provedor guarda a própria chave/modelo e a tela de configuração tem botão **Testar conexão**) e Configurações em
   sub-telas: Aparência, Hoje e clima, Notificações, IA e API, Dados e
   backup, Permissões e Sobre.
 - **Lembretes com som** no Android, mesmo com o app fechado.
@@ -120,9 +120,27 @@ notas (tags/fixada/matéria/template), baralhos e flashcards com SRS e
 histórico de revisões, sessões de foco e configurações (incl. presets
 do Pomodoro, teto de cartões novos e preferências de som/ruído).
 
+**Criptografia local**: o banco fica cifrado no aparelho
+(AES-256-GCM), com a chave no armazenamento seguro do Android; a API
+key da IA é cifrada separadamente. Em Mais → Configurações →
+**Privacidade e PIN** dá para ativar um PIN de abertura: com ele, a
+chave só abre com o PIN (esqueceu = apagar e recomeçar, sem
+recuperação — o app avisa antes). Permissões Android mínimas e
+justificadas em [`docs/play-store/permissoes.md`](docs/play-store/permissoes.md).
+
 **Backup JSON** em Mais → Configurações → Dados e backup: exportar e
 importar **mesclando** ou **substituindo**. A API key da IA nunca entra
-no arquivo de backup.
+no arquivo de backup (o backup é um arquivo seu, em claro: guarde-o
+em lugar seguro).
+
+**IA não conectou?** Em Mais → Configurações → IA e API, escolha o
+provedor (Gemini, GPT, Groq ou Grok — cada um guarda a própria chave
+e o próprio modelo), cole a chave e toque em **Testar conexão**: o
+resultado aparece na hora, dizendo se o problema é chave, modelo,
+cota ou rede. Fora do app, `python3 scripts/diagnosticar_ia.py
+--provedor gemini` faz o mesmo teste com o código do app, lista os
+modelos liberados para a chave e nunca imprime a chave (ela vem de
+variável de ambiente ou de prompt oculto).
 
 ## Notificações e som — limites reais
 
@@ -276,7 +294,7 @@ meu-dia/ (repositório lifehub-flet)
 │       ├── views.py               # compatibilidade: delega p/ os módulos acima
 │       ├── notificacoes.py        # flet-notifications + reserva SnackBar
 │       ├── templates.py           # modelos de baralho, nota, matéria e onboarding
-│       ├── ia.py                  # Gemini/GPT via API key (cabeçalho, sem vazar)
+│       ├── ia.py                  # Gemini/GPT/Groq/Grok via API key (cabeçalho, sem vazar)
 │       └── tools.py               # ferramentas do app p/ IA
 └── tests/                         # banco, IA, layout, fundação, fases 2 e 3
 ```
@@ -299,11 +317,14 @@ Contribuições são bem-vindas — de quem usa e de quem programa:
 
 ## Sobre
 
-Feito por **Suricatos Anônimos** — de pé, vigiando a tecnologia pra você.
+Desenvolvido pela **Dev Orbit Tech** · Suricatos Anônimos — de pé,
+vigiando a tecnologia pra você. Licença [MIT](LICENSE).
 
 - Instagram: [@suricatos_anonimos](https://www.instagram.com/suricatos_anonimos/)
 - GitHub: [suricatosanonimos](https://github.com/suricatosanonimos)
+- Linktree: [linktr.ee/suricatosanonimos](https://linktr.ee/suricatosanonimos)
 - Portal: [suricatosanonimos.github.io](https://suricatosanonimos.github.io)
+- Privacidade: [política do Meu Dia](https://suricatosanonimos.github.io/meu-dia-privacidade.html)
 
 Se o Meu Dia te ajudar, siga o perfil, compartilhe com quem estuda e
 conte pra gente o que faltou. 🐾

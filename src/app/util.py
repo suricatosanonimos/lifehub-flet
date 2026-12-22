@@ -1,8 +1,8 @@
-"""Formatação e datas em pt-BR (funções puras, testáveis sem tela).
+"""pt-BR formatting and dates (pure functions, testable without a screen).
 
-Moeda sempre a partir de centavos (inteiro) quando vem do banco, para
-não acumular erro de float; valores digitados passam por parse_valor,
-que aceita "1.234,56", "1234,56", "1234.56" e "R$ 50".
+Money always from cents (integer) when coming from the DB, so float
+error does not accumulate; typed values go through parse_valor,
+which accepts "1.234,56", "1234,56", "1234.56" and "R$ 50".
 """
 
 import math
@@ -29,9 +29,15 @@ PRIORIDADES = {
 }
 
 
-# ------------------------------------------------------------------ moeda
+# ------------------------------------------------------------------ money
 def formatar_moeda_centavos(centavos) -> str:
-    centavos = int(round(float(centavos or 0)))
+    try:
+        valor = float(centavos or 0)
+    except (TypeError, ValueError):
+        valor = 0.0
+    if not math.isfinite(valor):
+        valor = 0.0
+    centavos = int(round(valor))
     sinal = "-" if centavos < 0 else ""
     reais, resto = divmod(abs(centavos), 100)
     inteiro = f"{reais:,}".replace(",", ".")
@@ -39,12 +45,23 @@ def formatar_moeda_centavos(centavos) -> str:
 
 
 def formatar_moeda(reais) -> str:
-    return formatar_moeda_centavos(round(float(reais or 0) * 100))
+    try:
+        valor = float(reais or 0)
+    except (TypeError, ValueError):
+        valor = 0.0
+    if not math.isfinite(valor):
+        valor = 0.0
+    return formatar_moeda_centavos(round(valor * 100))
 
 
 def formatar_numero(valor) -> str:
-    """1.234,5 sem zeros à toa (para valor atual/alvo de objetivo)."""
-    valor = float(valor or 0)
+    """1.234,5 with no pointless zeros (for a goal's current/target value)."""
+    try:
+        valor = float(valor or 0)
+    except (TypeError, ValueError):
+        valor = 0.0
+    if not math.isfinite(valor):
+        valor = 0.0
     if valor == int(valor):
         return f"{int(valor):,}".replace(",", ".")
     texto = f"{valor:,.2f}"  # 1,234.50
@@ -53,11 +70,11 @@ def formatar_numero(valor) -> str:
 
 
 def parse_valor(texto) -> float:
-    """Texto digitado -> float. ValueError com mensagem amigável.
-
-    Rejeita nan/inf (digitados ou numéricos): float() aceita "nan",
-    "inf" e "1e999", e um valor não finito gravado quebra somas,
-    formatação e comparações depois.
+    """Typed text -> float. ValueError with a friendly message.
+    
+    Rejects nan/inf (typed or numeric): float() accepts "nan",
+    "inf" and "1e999", and a stored non-finite value breaks sums,
+    formatting and comparisons later.
     """
     if isinstance(texto, bool):
         raise ValueError("Valor inválido. Ex.: 1.234,56")
@@ -78,15 +95,16 @@ def parse_valor(texto) -> float:
     return valor
 
 
-# ------------------------------------------------------------------- datas
+# ------------------------------------------------------------------- dates
 def parse_data(texto) -> date | None:
     if isinstance(texto, date) and not isinstance(texto, datetime):
         return texto
     if isinstance(texto, datetime):
         return texto.date()
-    texto = (texto or "")[:10]
+    if not isinstance(texto, str):
+        return None
     try:
-        return date.fromisoformat(texto)
+        return date.fromisoformat(texto[:10])
     except ValueError:
         return None
 
@@ -94,7 +112,9 @@ def parse_data(texto) -> date | None:
 def parse_data_hora(texto) -> datetime | None:
     if isinstance(texto, datetime):
         return texto
-    texto = (texto or "").strip()
+    if not isinstance(texto, str):
+        return None
+    texto = texto.strip()
     if not texto:
         return None
     try:
@@ -117,13 +137,13 @@ def formatar_data(dia, com_ano: bool = False, longo: bool = False) -> str:
 
 
 def formatar_data_curta(dia) -> str:
-    """'22 dez' — para faixas e listas compactas."""
+    """'22 dez' — for strips and compact lists."""
     dia = parse_data(dia)
     return f"{dia.day} {MESES_CURTO[dia.month - 1]}" if dia else ""
 
 
 def formatar_quando(iso: str, hoje: date | None = None) -> str:
-    """'Hoje às 19:00', 'Amanhã', 'sex, 26/12 às 09:30', 'Atrasada…'."""
+    """UI label like 'Hoje às 19:00', 'Amanhã', 'sex, 26/12 às 09:30'."""
     momento = parse_data_hora(iso)
     if momento is None:
         return ""
@@ -141,7 +161,7 @@ def formatar_quando(iso: str, hoje: date | None = None) -> str:
 
 
 def rotulo_contagem(dia, hoje: date | None = None) -> str:
-    """'hoje', 'amanhã', 'em 5 dias', 'há 3 dias'."""
+    """UI label like 'hoje', 'amanhã', 'em 5 dias', 'há 3 dias'."""
     dia = parse_data(dia)
     if dia is None:
         return ""
@@ -169,7 +189,7 @@ def saudacao(agora: datetime | None = None) -> str:
 
 
 def inicio_semana(dia: date) -> date:
-    """Segunda-feira da semana do dia."""
+    """Monday of the day's week."""
     return dia - timedelta(days=dia.weekday())
 
 
@@ -178,13 +198,18 @@ def semana_de(dia: date) -> list[date]:
     return [segunda + timedelta(days=i) for i in range(7)]
 
 
-# --------------------------------------------------------------- objetivos
+# --------------------------------------------------------------- goals
 def ritmo_necessario(valor_atual, valor_alvo, data_alvo,
                      hoje: date | None = None) -> str:
-    """'faltam R$ 400,00 em 40 dias · ritmo: R$ 70,00/semana' (ou '')."""
-    if not valor_alvo:
+    """UI label like 'faltam R$ 400,00 em 40 dias · ritmo: ...' (or '')."""
+    try:
+        alvo = float(valor_alvo or 0)
+        atual = float(valor_atual or 0)
+    except (TypeError, ValueError):
         return ""
-    falta = float(valor_alvo) - float(valor_atual or 0)
+    if not alvo or not math.isfinite(alvo) or not math.isfinite(atual):
+        return ""
+    falta = alvo - atual
     if falta <= 0:
         return "Meta atingida"
     dia = parse_data(data_alvo)

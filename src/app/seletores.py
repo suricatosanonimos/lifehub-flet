@@ -1,12 +1,13 @@
-"""Seletores visuais de data/hora — nunca digitar data/hora na mão.
+"""Visual date/time pickers — never type a date/time by hand.
 
-Roda estilo iPhone: dois CupertinoPicker (hora/minuto) em bottom sheet,
-com chips de atalho (Hoje 19h · Amanhã 9h · Sábado 10h). Data pelo
-DatePicker Material em modo somente calendário (sem campo digitável).
-Assinaturas conferidas no Flet 1.1.4 da .venv: CupertinoPicker(
-controls, item_extent, selected_index, on_change), DatePicker(value,
-entry_mode=CALENDAR_ONLY, locale, on_change) aberto com
-page.show_dialog, BottomSheet(content, show_drag_handle, scrollable).
+iPhone-style wheel: two CupertinoPickers (hour/minute) in a bottom
+sheet, with shortcut chips (Hoje 19h · Amanhã 9h · Sábado 10h).
+Date via the Material DatePicker in calendar-only mode (no typable
+field). Signatures checked in the .venv's Flet 1.1.4:
+CupertinoPicker(controls, item_extent, selected_index, on_change),
+DatePicker(value, entry_mode=CALENDAR_ONLY, locale, on_change)
+opened with page.show_dialog, BottomSheet(content,
+show_drag_handle, scrollable).
 """
 
 from datetime import date, datetime, time, timedelta
@@ -59,7 +60,7 @@ def _folha(page, conteudo):
 def abrir_roda_hora(page, hora_atual: str | None, ao_confirmar,
                     titulo: str = "Escolher hora",
                     permitir_sem_hora: bool = False, ao_limpar=None):
-    """ao_confirmar('HH:MM'); ao_limpar() se tocar em 'Sem hora'."""
+    """ao_confirmar('HH:MM'); ao_limpar() if tapping 'Sem hora'."""
     agora = datetime.now()
     if hora_atual:
         try:
@@ -68,6 +69,8 @@ def abrir_roda_hora(page, hora_atual: str | None, ao_confirmar,
             hora0, minuto0 = agora.hour, 0
     else:
         hora0, minuto0 = agora.hour, 0
+    hora0 = max(0, min(23, hora0))
+    minuto0 = max(0, min(59, minuto0))
     estado = {"hora": hora0, "minuto": minuto0}
     roda_hora = _roda([f"{h:02d}" for h in range(24)], hora0,
                       lambda i: estado.update(hora=i))
@@ -107,9 +110,13 @@ def abrir_roda_hora(page, hora_atual: str | None, ao_confirmar,
 
 def abrir_data(page, valor: date | None, ao_confirmar,
                titulo: str = "Escolher data"):
-    """DatePicker somente calendário (impossível digitar a data)."""
+    """Calendar-only DatePicker (typing the date is impossible)."""
+    # A stored date outside 2000-2100 (e.g. imported via ICS) put the
+    # picker value out of range; clamp instead of breaking the dialog.
+    escolhido = min(max(valor or date.today(), date(2000, 1, 1)),
+                    date(2100, 12, 31))
     seletor = ft.DatePicker(
-        value=datetime.combine(valor or date.today(), time.min),
+        value=datetime.combine(escolhido, time.min),
         first_date=datetime(2000, 1, 1),
         last_date=datetime(2100, 12, 31),
         entry_mode=ft.DatePickerEntryMode.CALENDAR_ONLY,
@@ -142,10 +149,10 @@ def _atalhos_data_hora() -> list[tuple[str, datetime]]:
 def abrir_data_hora(page, valor_iso: str | None, ao_confirmar,
                     titulo: str = "Quando?", com_hora: bool = True,
                     permitir_limpar: bool = True):
-    """Chips de atalho + calendário + roda de hora, numa folha só.
-
-    ao_confirmar recebe ISO 'YYYY-MM-DDTHH:MM' (com_hora) ou
-    'YYYY-MM-DD'; limpar devolve ''.
+    """Shortcut chips + calendar + time wheel, in a single sheet.
+    
+    ao_confirmar receives ISO 'YYYY-MM-DDTHH:MM' (com_hora) or
+    'YYYY-MM-DD'; clearing returns ''.
     """
     momento = util.parse_data_hora(valor_iso)
     estado = {
@@ -244,7 +251,7 @@ def abrir_data_hora(page, valor_iso: str | None, ao_confirmar,
 
 def abrir_dia_mes_ano(page, dia: int, mes: int, ano: int | None,
                       ao_confirmar, titulo: str = "Data de aniversário"):
-    """Rodas dia/mês/ano (ano opcional: primeiro item é 'sem ano')."""
+    """Day/month/year wheels (year optional: first item is 'sem ano')."""
     anos = [None] + list(range(date.today().year, 1929, -1))
     estado = {"dia": dia, "mes": mes,
               "ano_indice": anos.index(ano) if ano in anos else 0}
@@ -278,10 +285,10 @@ def abrir_dia_mes_ano(page, dia: int, mes: int, ano: int | None,
     ], spacing=12, tight=True))
 
 
-# ------------------------------------------------------------- peças de form
+# ------------------------------------------------------------- form pieces
 def campo_visual(rotulo: str, valor_texto: str, icone, on_click,
                  ao_limpar=None) -> ft.Column:
-    """Campo que parece campo, mas abre seletor visual ao tocar."""
+    """Field that looks like a field but opens a visual picker on tap."""
     controles = [
         ft.Icon(icone, color=ft.Colors.ON_SURFACE_VARIANT, size=20),
         ft.Text(valor_texto, size=15, expand=True,
@@ -312,7 +319,7 @@ def campo_visual(rotulo: str, valor_texto: str, icone, on_click,
 
 
 def chips_escolha(opcoes, atual, ao_escolher) -> ft.Row:
-    """opcoes: [(valor, rotulo)] — um selecionado por vez."""
+    """opcoes: [(value, label)] — one selected at a time."""
     return ft.Row(
         controls=[
             comp.chip_filtro(
@@ -324,10 +331,11 @@ def chips_escolha(opcoes, atual, ao_escolher) -> ft.Row:
 
 
 def dropdown(rotulo: str, opcoes, valor=None, expand: bool = True):
-    """opcoes: [(chave, texto)]; valor None vira '' (opção vazia).
-
-    Valor atual fora das opções (item arquivado/excluído) entra como
-    opção extra rotulada — Dropdown com valor sem opção quebra a tela.
+    """opcoes: [(key, text)]; value None becomes '' (empty option).
+    
+    A current value outside the options (archived/deleted item) enters
+    as an extra labeled option — a Dropdown with a valueless option
+    breaks the screen.
     """
     opcoes = list(opcoes)
     if valor not in (None, "") and \
@@ -363,9 +371,9 @@ def valor_dropdown(campo) -> int | None:
 def abrir_roda_duracao(page, minutos_atual: int, ao_confirmar,
                        titulo: str = "Duração do foco",
                        max_horas: int = 8):
-    """Roda horas/minutos estilo iPhone p/ duração livre (Pomodoro).
-
-    ao_confirmar(minutos:int) — mínimo 1 minuto.
+    """iPhone-style hours/minutes wheel for free duration (Pomodoro).
+    
+    ao_confirmar(minutos:int) — minimum 1 minute.
     """
     minutos_atual = max(1, int(minutos_atual or 25))
     estado = {"horas": min(max_horas, minutos_atual // 60),
@@ -401,7 +409,7 @@ def abrir_roda_duracao(page, minutos_atual: int, ao_confirmar,
 
 def stepper(rotulo: str, valor_texto: str, ao_diminuir, ao_aumentar,
             icone=None) -> ft.Row:
-    """Linha − valor + (pausas, ciclos, meta, novos/dia…)."""
+    """− value + row (breaks, cycles, goal, new/day…)."""
     controles = []
     if icone is not None:
         controles.append(ft.Icon(icone, size=20,

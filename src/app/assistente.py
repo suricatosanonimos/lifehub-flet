@@ -1,9 +1,9 @@
-"""Assistente de IA (fase 3): chat com histórico que NÃO congela a
-UI (thread), gerar flashcards para um baralho e gerar nota-resumo.
+"""AI assistant (phase 3): chat with history that does NOT freeze the
+UI (thread), generate flashcards into a deck and generate a summary note.
 
-Provedor/chave ficam em Mais → Configurações → IA e API; a chave só
-neste aparelho, nunca em backup/log/erro. Toda chamada de rede roda
-fora da thread da interface, com progresso e botão desabilitado.
+Provider/key live in Mais → Configurações → IA e API; the key stays
+on this device only, never in backups/logs/errors. Every network call
+runs off the UI thread, with progress and a disabled button.
 """
 
 
@@ -14,20 +14,20 @@ import flet as ft
 from app import componentes as comp
 from app import ia, seletores, tema
 
-# Teto da operação inteira (o chat pode fazer até 4 chamadas de rede,
-# cada uma com o timeout de app/ia.py). Passou disso, a tela é
-# liberada mesmo se a rede nunca responder.
+# Ceiling for the whole operation (chat may make up to 4 network calls,
+# each with the app/ia.py timeout). Past that, the screen is
+# released even if the network never answers.
 TEMPO_LIMITE_IA = 210
 
 
 def _executar_ia(page, estado, trabalho, ao_terminar, redesenhar=None,
                  timeout=TEMPO_LIMITE_IA):
-    """Roda trabalho() fora da UI e SEMPRE libera a tela no fim.
-
-    Erro de rede/formato, exceção ao salvar o resultado ou timeout:
-    em todos os casos estado["ocupado"] volta a False e a tela
-    redesenha — nada de ficar "ocupada" para sempre. Resultado que
-    chega depois do timeout é ignorado (não sobrescreve a tela).
+    """Run trabalho() off the UI and ALWAYS release the screen at the end.
+    
+    Network/format errors, exceptions while saving the result or timeout:
+    in every case estado["ocupado"] goes back to False and the screen
+    redraws — never stuck "busy" forever. A result arriving after the
+    timeout is ignored (it does not overwrite the screen).
     """
     estado["ocupado"] = True
     geracao = estado.get("_geracao_ia", 0) + 1
@@ -36,11 +36,11 @@ def _executar_ia(page, estado, trabalho, ao_terminar, redesenhar=None,
 
     def finalizar(resultado, erro):
         if concluido.is_set() or estado.get("_geracao_ia") != geracao:
-            return  # resultado tardio de uma operação já encerrada
+            return  # late result from an already-finished operation
         concluido.set()
         try:
             ao_terminar(resultado, erro)
-        except Exception as exc:  # ex.: falha ao salvar o resultado
+        except Exception as exc:  # e.g. failure while saving the result
             comp.notificar(page, f"Não consegui concluir: {exc}",
                            ft.Icons.ERROR_OUTLINE)
         finally:
@@ -54,7 +54,7 @@ def _executar_ia(page, estado, trabalho, ao_terminar, redesenhar=None,
     def executar():
         try:
             resultado, erro = trabalho(), None
-        except Exception as exc:  # rede, formato, timeout da API...
+        except Exception as exc:  # network, format, API timeout...
             resultado, erro = None, exc
         finalizar(resultado, erro)
 
@@ -70,17 +70,15 @@ def _executar_ia(page, estado, trabalho, ao_terminar, redesenhar=None,
 
 def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
     estado = estado if estado is not None else {}
-    estado.setdefault("historico", [])  # [(autor, texto)]
+    estado.setdefault("historico", [])  # [(author, text)]
     estado.setdefault("ocupado", False)
     area = ft.Column(spacing=14, tight=True)
 
     def configuracao():
-        provedor = banco.obter_config("ia_provedor", "gemini")
-        # Modelo editável nas configurações (vazio = padrão do app);
-        # app/ia.py valida o nome e devolve erro claro se estiver ruim.
-        return (provedor,
-                banco.obter_config("ia_chave", "").strip(),
-                banco.obter_config(f"ia_modelo_{provedor}", ""))
+        # Leitura única em app/ia.py: provedor normalizado, chave da
+        # gaveta DESTE provedor (com migração da chave única antiga)
+        # e modelo salvo (aposentado volta ao padrão).
+        return ia.configuracao(banco)
 
     def redesenhar():
         area.controls = _conteudo()
@@ -90,15 +88,17 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
             pass
 
     def sem_chave():
-        if configuracao()[1]:
+        provedor, chave, _ = configuracao()
+        if chave:
             return False
         comp.notificar(
             page,
-            "Configure sua API key em Mais → Configurações → IA e API.",
+            f"Falta a chave do {ia.nome_provedor(provedor)}. Cole em "
+            "Mais → Configurações → IA e API e use “Testar conexão”.",
             ft.Icons.KEY)
         return True
 
-    # ---------------------------------------------------------- ações
+    # ---------------------------------------------------------- actions
     def conversar(campo):
         if estado["ocupado"]:
             return
@@ -197,7 +197,7 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
         _executar_ia(page, estado, trabalho, terminou, redesenhar)
         redesenhar()
 
-    # ---------------------------------------------------------- montagem
+    # ---------------------------------------------------------- layout
     def _secao(icone, titulo, cor, conteudo):
         return comp.cartao(ft.Column(controls=[
             ft.Row(controls=[
@@ -219,16 +219,24 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
                 "(API key) — sem travar a tela.",
                 cor=tema.CORES_MATERIA[1]),
         ]
-        if not configuracao()[1]:
+        provedor_atual, chave_atual, modelo_atual = configuracao()
+        if chave_atual:
+            controles.append(ft.Text(
+                f"Usando: {ia.nome_provedor(provedor_atual)} · "
+                f"modelo {modelo_atual}. Para trocar ou testar, vá "
+                "em Mais → Configurações → IA e API.",
+                size=12.5, color=ft.Colors.ON_SURFACE_VARIANT))
+        if not chave_atual:
             controles.append(comp.cartao(ft.Column(controls=[
                 ft.Text("Falta configurar a IA", size=16,
                         weight=ft.FontWeight.W_600),
                 ft.Text("A “API key” é a sua chave pessoal de acesso à "
                         "IA (como uma senha do serviço, criada no site "
-                        "do Google ou da OpenAI). Informe o provedor e "
-                        "cole a chave: ela fica só neste aparelho, "
-                        "nunca no backup, e o uso é cobrado na sua "
-                        "conta do provedor.",
+                        "do provedor: Google AI Studio, OpenAI, Groq "
+                        "ou xAI). Informe o provedor, cole a chave e "
+                        "use “Testar conexão”: ela fica só neste "
+                        "aparelho, nunca no backup, e o uso é cobrado "
+                        "na sua conta do provedor.",
                         size=13.5, color=ft.Colors.ON_SURFACE_VARIANT),
                 comp.botao_primario(
                     "Configurar IA", ft.Icons.KEY,
@@ -293,7 +301,7 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
             ], alignment=ft.MainAxisAlignment.END),
         ]))
 
-        # Gerar flashcards
+        # Generate flashcards
         texto_cartoes = comp.campo_texto(
             "Texto para virar flashcards",
             hint_text="Cole aqui o conteúdo da prova…",
@@ -330,7 +338,7 @@ def tela_ia(page, banco, atualizar, navegar=None, estado=None) -> ft.Column:
                 botao_gerar,
             ]))
 
-        # Gerar nota-resumo
+        # Generate summary note
         texto_resumo = comp.campo_texto(
             "Texto ou tema para resumir",
             hint_text="Cole o capítulo ou escreva: fotossíntese…",

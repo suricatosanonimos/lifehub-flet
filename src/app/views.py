@@ -1,12 +1,12 @@
-"""Compatibilidade: as telas moram nos módulos por assunto.
+"""Compatibility: screens live in per-subject modules.
 
-Fase 2: Hoje/Tarefas/Agenda/Vida (app/hoje.py, app/tarefas.py,
-app/agenda.py, app/vida.py). Fase 3: Flashcards (app/flashcards.py),
-Foco/Pomodoro (app/foco.py), Notas (app/notas.py), Matérias
-(app/materias.py) e IA (app/assistente.py). As assinaturas antigas
-continuam valendo para testes e atalhos legados.
-Componentes de app/componentes.py, cores dos tokens VS Code Dark+.
-Diálogos/SnackBar: page.show_dialog/pop_dialog (1.1.4).
+Phase 2: Today/Tasks/Agenda/Life (app/hoje.py, app/tarefas.py,
+app/agenda.py, app/vida.py). Phase 3: Flashcards (app/flashcards.py),
+Focus/Pomodoro (app/foco.py), Notes (app/notas.py), Subjects
+(app/materias.py) and AI (app/assistente.py). The old signatures
+still hold for tests and legacy shortcuts.
+Components from app/componentes.py, colors from VS Code Dark+ tokens.
+Dialogs/SnackBar: page.show_dialog/pop_dialog (1.1.4).
 """
 
 import flet as ft
@@ -19,7 +19,7 @@ DIAS_SEMANA = _util.DIAS_SEMANA
 DIAS_SEMANA_LONGO = _util.DIAS_SEMANA_LONGO
 RAIO = _comp.RAIO
 
-# Componentes base (reexportados para as telas e testes antigos).
+# Base components (re-exported for screens and old tests).
 notificar = _comp.notificar
 fechar_dialogo = _comp.fechar_dialogo
 confirmar_exclusao = _comp.confirmar_exclusao

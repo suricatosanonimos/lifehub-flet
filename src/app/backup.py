@@ -1,22 +1,22 @@
-"""Backup JSON do Meu Dia: exportar / importar (mesclar ou substituir).
+"""Meu Dia JSON backup: export / import (merge or replace).
 
-- Exporta todas as tabelas de dados; de `config` só saem as chaves da
-  lista permitida (CHAVES_CONFIG_BACKUP) — a API key da IA e qualquer
-  outra chave desconhecida NUNCA entram no arquivo.
-- Importar valida o pacote inteiro ANTES de tocar no banco: formato,
-  versões, presença de TODAS as tabelas, tipos de cada coluna (pelo
-  esquema real), ids únicos, chaves únicas naturais e referências
-  entre tabelas. Backup vazio/parcial/com tipo errado é recusado com
-  ValueError e nada é apagado — "substituir" só apaga depois de o
-  pacote inteiro passar na validação, e tudo roda numa transação
-  (erro no meio desfaz tudo, inclusive o que já tinha apagado).
-  - "substituir": apaga os dados atuais e restaura o backup (ids
-    iguais); configs fora da lista permitida (API key) ficam.
-  - "mesclar": mantém o que existe e adiciona o backup com ids novos,
-    remapeando as chaves estrangeiras. Mesclar o mesmo backup duas
-    vezes não duplica nem quebra: linha idêntica à já existente é
-    reconhecida (contagem de ocorrências) e chave natural repetida
-    (hábito+data, humor do dia, orçamento, matéria) vira atualização.
+- Exports every data table; from `config` only allowlisted keys
+  (CHAVES_CONFIG_BACKUP) leave — the AI API key and any other
+  unknown key NEVER enter the file.
+- Import validates the whole package BEFORE touching the database:
+  format, versions, presence of ALL tables, each column's type (from
+  the real schema), unique ids, unique natural keys and references
+  between tables. Empty/partial/wrong-typed backups are refused with
+  ValueError and nothing is deleted — "replace" only deletes after
+  the whole package passes validation, and everything runs in one
+  transaction (a mid-way error undoes everything, including deletes).
+  - "replace": deletes current data and restores the backup (same
+    ids); non-allowlisted configs (API key) stay.
+  - "merge": keeps what exists and adds the backup with new ids,
+    remapping foreign keys. Merging the same backup twice neither
+    duplicates nor breaks: a row identical to an existing one is
+    recognized (occurrence counting) and a repeated natural key
+    (habit+date, day mood, budget, subject) becomes an update.
 """
 
 import json
@@ -30,13 +30,15 @@ from app.db import CHAVES_ESTRANGEIRAS, TABELAS, VERSAO_ESQUEMA
 FORMATO = "lifehub-backup"
 VERSAO_BACKUP = 1
 
-# Únicas chaves de config que podem sair/entrar num backup. Lista
-# permitida (não filtro por substring): chave nova/desconhecida fica
-# no aparelho até ser incluída aqui de propósito. "ia_chave" (API key)
-# e "clima_cache" (cache velho) ficam de fora.
+# Only config keys that may leave/enter a backup. Allowlist
+# (not a substring filter): a new/unknown key stays
+# on the device until deliberately included here. "ia_chave" (API key)
+# and "clima_cache" (stale cache) stay out.
 CHAVES_CONFIG_BACKUP = frozenset({
     "tema", "nome_usuario", "onboarding_concluido",
     "clima_cidade", "clima_ativo", "ia_provedor",
+    "ia_modelo_gemini", "ia_modelo_gpt", "ia_modelo_groq",
+    "ia_modelo_grok",
     "notificacoes_ativas", "notificacoes_som", "notificacoes_vibracao",
     "meta_foco_minutos", "flashcards_novos_dia",
     "pomodoro_foco_minutos", "pomodoro_pausa_minutos",
@@ -46,8 +48,8 @@ CHAVES_CONFIG_BACKUP = frozenset({
     "pomodoro_ruido_volume",
 })
 
-# Chaves naturais únicas além do id: (tabela) -> colunas. No mesclar,
-# conflito nelas atualiza a linha existente em vez de quebrar.
+# Unique natural keys beyond id: (table) -> columns. On merge,
+# a conflict on them updates the existing row instead of breaking.
 _CHAVES_NATURAIS = {
     "materias": ("nome", "tipo"),
     "habito_registros": ("habito_id", "data"),
@@ -83,13 +85,13 @@ def exportar_json(banco) -> str:
     return json.dumps(exportar(banco), ensure_ascii=False, indent=2)
 
 
-# -------------------------------------------------------------- validação
+# -------------------------------------------------------------- validation
 def _invalido(mensagem: str):
     raise ValueError(f"Arquivo de backup inválido: {mensagem}")
 
 
 def _esquema(banco, tabela: str) -> dict:
-    """{coluna: {tipo, obrigatoria, tem_padrao, pk}} do banco real."""
+    """{column: {type, required, has_default, pk}} from the real database."""
     esquema = {}
     for linha in banco.conexao.execute(f"PRAGMA table_info({tabela})"):
         esquema[linha[1]] = {
@@ -107,7 +109,7 @@ def _validar_tipo(tabela, coluna, info, valor):
             _invalido(f"{tabela}.{coluna} não pode ser nulo.")
         return
     tipo = info["tipo"]
-    if isinstance(valor, bool):  # bool é int em Python; JSON true não é 1
+    if isinstance(valor, bool):  # bool is int in Python; JSON true is not 1
         _invalido(f"{tabela}.{coluna} com tipo inválido.")
     if "INT" in tipo:
         if not isinstance(valor, int):
@@ -124,10 +126,10 @@ def _validar_tipo(tabela, coluna, info, valor):
 
 
 def _validar(banco, pacote) -> dict:
-    """Valida o pacote inteiro sem tocar no banco; devolve `dados`.
-
-    Qualquer problema vira ValueError com mensagem amigável — erro de
-    SQLite/tipo nunca escapa cru para a tela.
+    """Validate the whole package without touching the DB; return `dados`.
+    
+    Any problem becomes a ValueError with a friendly message — raw
+    SQLite/type errors never escape to the screen.
     """
     if isinstance(pacote, (str, bytes)):
         try:
@@ -156,8 +158,8 @@ def _validar(banco, pacote) -> dict:
     dados = pacote.get("dados")
     if not isinstance(dados, dict) or not dados:
         raise ValueError("Backup sem dados.")
-    # Todas as tabelas precisam estar presentes (mesmo vazias): backup
-    # parcial em "substituir" apagaria o que não veio no arquivo.
+    # Every table must be present (even empty): a partial
+    # backup in "replace" would delete whatever is missing from the file.
     faltantes = [tabela for tabela in TABELAS if tabela not in dados]
     if faltantes:
         _invalido("faltam tabelas no backup ("
@@ -206,8 +208,8 @@ def _validar(banco, pacote) -> dict:
                 if chave_natural in naturais_vistas:
                     _invalido(f"registro repetido na tabela {tabela}.")
                 naturais_vistas.add(chave_natural)
-    # Referências entre tabelas precisam apontar para dentro do backup
-    # (senão o mesclar anularia a ligação e o substituir quebraria).
+    # References between tables must point inside the backup
+    # (otherwise merge would null the link and replace would break).
     ids_por_tabela = {
         tabela: {linha["id"] for linha in dados[tabela]}
         for tabela in TABELAS if tabela != "config"
@@ -221,25 +223,32 @@ def _validar(banco, pacote) -> dict:
                     _invalido(
                         f"{tabela}.{coluna} aponta para registro que "
                         "não está no backup.")
-    # Subtarefa não pode ser ancestral de si mesma (ciclo de pai_id).
+    # A subtask cannot be its own ancestor (pai_id cycle).
     pai_de = {linha["id"]: linha.get("pai_id")
               for linha in dados["tarefas"]}
+    # Linear cycle check (white/gray/black); the old per-task walk
+    # was O(n^2) on a long subtask chain.
+    estado = {}
     for tarefa_id in pai_de:
-        vistos, atual = set(), tarefa_id
-        while pai_de.get(atual) is not None:
-            atual = pai_de[atual]
-            if atual in vistos or atual == tarefa_id:
-                _invalido("subtarefas com ciclo de tarefa mãe.")
-            vistos.add(atual)
+        atual, caminho = tarefa_id, []
+        while atual is not None and estado.get(atual, 0) == 0:
+            estado[atual] = 1
+            caminho.append(atual)
+            atual = pai_de.get(atual)
+        if atual is not None and estado.get(atual) == 1 \
+                and atual in caminho:
+            _invalido("subtarefas com ciclo de tarefa mãe.")
+        for visitado in caminho:
+            estado[visitado] = 2
     return dados
 
 
 def contar_registros(banco, pacote) -> dict:
-    """Valida o backup e devolve {tabela: nº de registros}.
-
-    Para a tela mostrar o que vai entrar (e confirmar o "substituir")
-    antes de importar. Levanta ValueError se o arquivo for inválido;
-    não altera nada. Em `config` conta só as chaves permitidas.
+    """Validate the backup and return {table: record count}.
+    
+    Lets the screen show what will come in (and confirm "replace")
+    before importing. Raises ValueError if the file is invalid;
+    changes nothing. In `config` counts only allowlisted keys.
     """
     dados = _validar(banco, pacote)
     contagem = {tabela: len(dados[tabela]) for tabela in TABELAS}
@@ -249,12 +258,12 @@ def contar_registros(banco, pacote) -> dict:
     return contagem
 
 
-# -------------------------------------------------------------- importação
+# -------------------------------------------------------------- import
 def importar(banco, pacote, modo: str = "mesclar") -> dict:
-    """Importa o backup; devolve contagem de linhas por tabela."""
+    """Import the backup; return the row count per table."""
     if modo not in ("mesclar", "substituir"):
         raise ValueError("Modo de importação inválido.")
-    dados = _validar(banco, pacote)  # antes de apagar qualquer coisa
+    dados = _validar(banco, pacote)  # before deleting anything
     contagem = {}
     try:
         with banco._transacao():
@@ -268,8 +277,8 @@ def importar(banco, pacote, modo: str = "mesclar") -> dict:
             if violacoes:
                 _invalido("referências quebradas entre tabelas.")
     except sqlite3.Error:
-        # CHECK/UNIQUE/FK do SQLite viram erro amigável; a transação
-        # já desfez tudo (inclusive o apagar do "substituir").
+        # SQLite CHECK/UNIQUE/FK become a friendly error; the transaction
+        # already undid everything (including the "replace" deletes).
         raise ValueError(
             "Arquivo de backup inválido: os dados não passaram nas "
             "regras do banco. Nada foi alterado.") from None
@@ -281,8 +290,13 @@ def _colunas(banco, tabela: str) -> list:
             banco.conexao.execute(f"PRAGMA table_info({tabela})")]
 
 
-def _inserir(banco, tabela: str, linha: dict, manter_id: bool):
-    colunas = [c for c in _colunas(banco, tabela)
+def _inserir(banco, tabela: str, linha: dict, manter_id: bool,
+             colunas_tabela: list | None = None):
+    # Callers in a loop pass the columns once; a PRAGMA per row was
+    # an N+1 on large backups.
+    if colunas_tabela is None:
+        colunas_tabela = _colunas(banco, tabela)
+    colunas = [c for c in colunas_tabela
                if c in linha and (manter_id or c != "id")]
     if not colunas:
         return None
@@ -295,8 +309,8 @@ def _inserir(banco, tabela: str, linha: dict, manter_id: bool):
 
 def _substituir(banco, dados: dict, contagem: dict):
     conexao = banco.conexao
-    # Apaga de trás para frente (filhos antes dos pais). Em config só
-    # saem as chaves permitidas: API key e chaves locais ficam.
+    # Delete back to front (children before parents). In config only
+    # allowlisted keys leave: API key and local keys stay.
     for tabela in reversed(TABELAS):
         if tabela == "config":
             marcadores = ", ".join("?" for _ in CHAVES_CONFIG_BACKUP)
@@ -307,19 +321,22 @@ def _substituir(banco, dados: dict, contagem: dict):
             conexao.execute(f"DELETE FROM {tabela}")
     for tabela in TABELAS:
         inseridas = 0
+        colunas = _colunas(banco, tabela)
         for linha in dados[tabela]:
             if tabela == "config" \
                     and not _config_permitida(linha.get("chave")):
                 continue
-            _inserir(banco, tabela, linha, manter_id=True)
+            _inserir(banco, tabela, linha, manter_id=True,
+                     colunas_tabela=colunas)
             inseridas += 1
         contagem[tabela] = inseridas
 
 
 def _padroes(banco, tabela: str) -> dict:
-    """{coluna: valor padrão} para completar linha sem a coluna
-    (backup antigo pode não ter coluna nova; sem completar, a
-    assinatura da duplicata não bateria com a linha gravada)."""
+    """{column: default value} to fill a row missing the column
+    (old backups may lack a new column; without filling, the
+    duplicate signature would not match the stored row).
+    """
     padroes = {}
     for linha in banco.conexao.execute(f"PRAGMA table_info({tabela})"):
         bruto = linha[4]
@@ -340,9 +357,10 @@ def _padroes(banco, tabela: str) -> dict:
 
 
 def _assinatura(linha: dict, colunas: list) -> tuple:
-    """Valores da linha sem o id (para reconhecer duplicata no mesclar).
-
-    float que é inteiro vira int: 1 e 1.0 são o mesmo registro."""
+    """Row values without the id (to recognize merge duplicates).
+    
+    A float that is integral becomes int: 1 and 1.0 are the same record.
+    """
     valores = []
     for coluna in colunas:
         if coluna == "id":
@@ -355,26 +373,25 @@ def _assinatura(linha: dict, colunas: list) -> tuple:
 
 
 def _ordenar_tarefas(linhas: list) -> list:
-    """Mães antes das filhas (pai_id já remapeado ao inserir)."""
+    """Parents before children (pai_id already remapped on insert)."""
     por_id = {linha["id"]: linha for linha in linhas}
     ordenadas, colocadas = [], set()
-
-    def colocar(linha):
-        if linha["id"] in colocadas:
-            return
-        pai = por_id.get(linha.get("pai_id"))
-        if pai is not None:
-            colocar(pai)
-        colocadas.add(linha["id"])
-        ordenadas.append(linha)
-
+    # Iterative: a subtask chain deeper than the recursion limit
+    # (~1000) crashed the merge with RecursionError.
     for linha in linhas:
-        colocar(linha)
+        cadeia = []
+        atual = linha
+        while atual is not None and atual["id"] not in colocadas:
+            cadeia.append(atual)
+            atual = por_id.get(atual.get("pai_id"))
+        for item in reversed(cadeia):
+            colocadas.add(item["id"])
+            ordenadas.append(item)
     return ordenadas
 
 
 def _mesclar(banco, dados: dict, contagem: dict):
-    # mapa[tabela][id antigo] = id novo, para remapear FKs.
+    # map[table][old id] = new id, to remap FKs.
     mapa = {tabela: {} for tabela in TABELAS}
     for tabela in TABELAS:
         linhas = dados[tabela]
@@ -382,10 +399,10 @@ def _mesclar(banco, dados: dict, contagem: dict):
             linhas = _ordenar_tarefas(linhas)
         colunas = _colunas(banco, tabela)
         padroes = _padroes(banco, tabela)
-        # Ocorrências já existentes ANTES desta tabela entrar: mesclar
-        # o mesmo backup de novo reconhece cada linha e não duplica,
-        # mas duplicata legítima dentro do backup continua entrando
-        # na quantidade certa (multiconjunto, não conjunto).
+        # Occurrences already present BEFORE this table enters: merging
+        # the same backup again recognizes each row and does not duplicate,
+        # but a legitimate duplicate inside the backup still enters
+        # in the right quantity (multiset, not set).
         existentes = Counter()
         id_por_assinatura = {}
         if tabela != "config":
@@ -401,7 +418,7 @@ def _mesclar(banco, dados: dict, contagem: dict):
             if tabela == "config":
                 if not _config_permitida(linha.get("chave")):
                     continue
-                # Config existente vence (não sobrescreve a do aparelho).
+                # Existing config wins (does not overwrite the device's).
                 cur = banco.conexao.execute(
                     "INSERT OR IGNORE INTO config (chave, valor)"
                     " VALUES (?, ?)",
@@ -416,7 +433,7 @@ def _mesclar(banco, dados: dict, contagem: dict):
                 antigo = linha.get(coluna)
                 if antigo is not None:
                     linha[coluna] = mapa[referenciada].get(antigo)
-            # Matéria com mesmo nome+tipo é a mesma matéria.
+            # Same name+type subject is the same subject.
             natural = _CHAVES_NATURAIS.get(tabela)
             if natural:
                 condicao = " AND ".join(
@@ -433,7 +450,7 @@ def _mesclar(banco, dados: dict, contagem: dict):
                     if _assinatura(existente, colunas) != \
                             _assinatura(linha, colunas) \
                             and tabela != "materias":
-                        # Upsert: backup manda nos demais campos.
+                        # Upsert: the backup wins on the other fields.
                         campos = [c for c in colunas
                                   if c != "id" and c in linha]
                         banco.conexao.execute(
@@ -450,7 +467,8 @@ def _mesclar(banco, dados: dict, contagem: dict):
                 mapa[tabela][linha_original["id"]] = \
                     id_por_assinatura[assinatura]
                 continue
-            novo_id = _inserir(banco, tabela, linha, manter_id=False)
+            novo_id = _inserir(banco, tabela, linha, manter_id=False,
+                               colunas_tabela=colunas)
             mapa[tabela][linha_original["id"]] = novo_id
             inseridas += 1
         contagem[tabela] = inseridas

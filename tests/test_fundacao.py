@@ -1,5 +1,6 @@
-"""Testes da fase 1 (fundação): migração, backup, tema, navegação,
-componentes, telas novas em tamanho de celular/tablet e notificações."""
+"""Phase 1 tests (foundation): migration, backup, theme, navigation,
+components, new screens at phone/tablet sizes and notifications.
+"""
 
 import asyncio
 import json
@@ -142,7 +143,7 @@ class TestMigracao(BancoTemporario):
                 self.assertIn(esperada, tabelas)
         finally:
             banco.fechar()
-        # Reabrir é idempotente (não remigra nem perde nada).
+        # Reopening is idempotent (does not re-migrate or lose anything).
         banco = Banco(caminho)
         try:
             self.assertEqual(len(banco.listar_tarefas()), 1)
@@ -155,14 +156,14 @@ class TestApiDados(BancoTemporario):
         banco = self.banco
         materia = banco.criar_materia("Inglês", "#4EC9B0", "idioma")
         self.assertEqual(banco.criar_materia("inglês", tipo="idioma"),
-                         materia)  # não duplica
+                         materia)  # does not duplicate
         lista = banco.criar_lista("Prova final", "projeto")
         mae = banco.criar_tarefa("Revisar", lista_id=lista,
                                  materia_id=materia, prioridade="alta",
                                  prazo=date.today().isoformat())
         filha = banco.criar_tarefa("Capítulo 1", pai_id=mae)
         self.assertEqual([t["id"] for t in banco.subtarefas(mae)], [filha])
-        self.assertEqual(banco.tarefas_pendentes(), 1)  # só a mãe conta
+        self.assertEqual(banco.tarefas_pendentes(), 1)  # only the parent counts
         banco.alternar_tarefa(mae, True)
         self.assertTrue(banco.listar_tarefas()[0]["concluida_em"] or True)
 
@@ -213,10 +214,10 @@ class TestApiDados(BancoTemporario):
         baralho = banco.criar_baralho("Inglês")
         cartao = banco.criar_flashcard("go?", "went", baralho_id=baralho)
         self.assertEqual(len(banco.cartoes_para_revisar()), 1)
-        resultado = banco.registrar_revisao(cartao, 2)  # Bom
+        resultado = banco.registrar_revisao(cartao, 2)  # Good
         self.assertEqual(resultado["intervalo_dias"], 1.0)
         self.assertEqual(banco.cartoes_para_revisar(), [])
-        resultado = banco.registrar_revisao(cartao, 0)  # De novo
+        resultado = banco.registrar_revisao(cartao, 0)  # Again
         self.assertEqual(resultado["estado"], "aprendendo")
         linha = banco.listar_flashcards()[0]
         self.assertEqual((linha["acertos"], linha["erros"]), (1, 1))
@@ -224,7 +225,7 @@ class TestApiDados(BancoTemporario):
 
     def test_evento_recorrente(self):
         banco = self.banco
-        segunda = date(2026, 12, 21)  # segunda-feira
+        segunda = date(2026, 12, 21)  # Monday
         banco.criar_evento("Aula", segunda, "19:00", recorrencia="semanal")
         self.assertEqual(
             len(banco.listar_eventos_do_dia(date(2026, 12, 28))), 1)
@@ -260,7 +261,7 @@ class TestBackup(BancoTemporario):
         outro = Banco(os.path.join(self.tmp.name, "outro.db"))
         try:
             outro.criar_tarefa("Já existia")
-            outro.criar_materia("Matemática", "#000000")  # reaproveita
+            outro.criar_materia("Matemática", "#000000")  # reuses
             backup.importar(outro, texto, "mesclar")
             tarefas = outro.listar_tarefas()
             self.assertEqual(len(tarefas), 3)
@@ -304,19 +305,20 @@ class TestBackup(BancoTemporario):
 
 class TestTemaENavegacao(BancoTemporario):
     def test_tokens_dark_mais(self):
+        # Paleta "meio-dia" (claro/escuro, AA conferido à parte).
         escuro = tema.construir_tema(escuro=True)
-        self.assertEqual(escuro.scaffold_bgcolor, "#1E1E1E")
-        self.assertEqual(escuro.color_scheme.surface_container, "#252526")
+        self.assertEqual(escuro.scaffold_bgcolor, "#14161C")
+        self.assertEqual(escuro.color_scheme.surface_container, "#1D2029")
         self.assertEqual(escuro.color_scheme.surface_container_high,
-                         "#2D2D30")
-        self.assertEqual(escuro.color_scheme.on_surface, "#D4D4D4")
-        self.assertEqual(escuro.color_scheme.on_surface_variant, "#9D9D9D")
-        self.assertEqual(escuro.color_scheme.primary, "#007ACC")
-        self.assertEqual(escuro.color_scheme.primary_container, "#264F78")
+                         "#262B38")
+        self.assertEqual(escuro.color_scheme.on_surface, "#E9EBF4")
+        self.assertEqual(escuro.color_scheme.on_surface_variant, "#A9B0C4")
+        self.assertEqual(escuro.color_scheme.primary, "#2F5FE8")
+        self.assertEqual(escuro.color_scheme.primary_container, "#27395F")
         self.assertEqual(escuro.card_theme.elevation, 0)
         claro = tema.construir_tema(escuro=False)
-        self.assertEqual(claro.scaffold_bgcolor, "#FFFFFF")
-        self.assertEqual(claro.color_scheme.primary, "#0078D4")
+        self.assertEqual(claro.scaffold_bgcolor, "#F6F7FB")
+        self.assertEqual(claro.color_scheme.primary, "#2456C8")
         self.assertEqual(len(tema.CORES_MATERIA), 8)
 
     def test_cinco_destinos_e_pilha(self):
@@ -332,7 +334,7 @@ class TestTemaENavegacao(BancoTemporario):
         self.assertEqual(pilha.atual.chave, "configuracoes")
         pilha.ir_para_destino("hoje")
         self.assertFalse(pilha.pode_voltar)
-        pilha.voltar()  # não sai da raiz
+        pilha.voltar()  # does not leave the root
         self.assertEqual(pilha.atual.chave, "hoje")
         self.assertEqual(layout.DESTINO_DA_ROTA["flashcards"], "estudar")
         self.assertEqual(layout.DESTINO_DA_ROTA["financas"], "vida")
@@ -342,7 +344,7 @@ class TestTemaENavegacao(BancoTemporario):
         comp.erro_campo(campo, "Escreva a tarefa.")
         self.assertEqual(campo.error, "Escreva a tarefa.")
         campo.value = "Estudar"
-        campo.on_change(None)  # digitar limpa o erro (bug corrigido)
+        campo.on_change(None)  # typing clears the error (fixed bug)
         self.assertIsNone(campo.error)
 
     def test_telas_novas_celular_e_tablet(self):
@@ -390,7 +392,7 @@ class TestTemaENavegacao(BancoTemporario):
                         "Row(wrap=True) com filho expand = bloco cinza")
         alturas = [c.min_height for c in arvore(tela)
                    if isinstance(c, ft.Container) and c.min_height]
-        self.assertIn(280, alturas)  # cartão com altura mínima definida
+        self.assertIn(280, alturas)  # card with a defined minimum height
 
     def test_templates_onboarding(self):
         aplicados = aplicar_templates(
@@ -465,7 +467,7 @@ class TestNotificacoes(BancoTemporario):
                    _NotificacoesFalsas):
             servico = ServicoNotificacoes(page, self.banco, comp.notificar)
         self.assertTrue(servico.nativo)
-        self.assertEqual(len(page.services), 1)  # instanciado uma vez
+        self.assertEqual(len(page.services), 1)  # instantiated once
         falso = _NotificacoesFalsas.instancias[0]
 
         amanha = (date.today() + timedelta(days=1)).isoformat()
@@ -474,10 +476,10 @@ class TestNotificacoes(BancoTemporario):
                                  f"{amanha}T09:00")
         self.assertIn(id_notificacao("tarefa", tarefa), falso.agendadas)
         canal = falso.canais[0]
-        self.assertTrue(canal.play_sound)  # canal com som
+        self.assertTrue(canal.play_sound)  # channel with sound
         self.assertTrue(canal.enable_vibration)
 
-        # Órfão no sistema é cancelado na reconciliação.
+        # System orphan is cancelled in reconciliation.
         falso.agendadas[999999] = {}
         servico.reagendar_tudo()
         self.assertIn(999999, falso.canceladas)
@@ -497,6 +499,8 @@ class TestMain(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             banco = Banco(os.path.join(tmp, "lifehub.db"))
             banco.salvar_config(telas.CHAVE_ONBOARDING, "1")
+            banco.salvar_config(telas.CHAVE_TERMOS_VERSAO,
+                                telas.VERSAO_TERMOS)
             banco.fechar()
             page = PaginaFalsa(390, 844)
             with mock_patch.dict(os.environ,
@@ -508,7 +512,7 @@ class TestMain(unittest.TestCase):
                                        "Vida", "Mais"])
             self.assertTrue(page.navigation_bar.visible)
 
-    def test_main_primeiro_uso_mostra_onboarding(self):
+    def test_main_primeiro_uso_mostra_aceite_depois_onboarding(self):
         import importlib
         import os
         from unittest.mock import patch as mock_patch
@@ -519,6 +523,19 @@ class TestMain(unittest.TestCase):
             with mock_patch.dict(os.environ,
                                  {"FLET_APP_STORAGE_DATA": tmp}):
                 app_main.main(page)
+            # Primeira entrada: aceite dos termos antes de tudo.
+            self.assertIsNone(getattr(page, "navigation_bar", None))
+            textos = [c.value for c in arvore(page.controls[-1])
+                      if isinstance(c, ft.Text) and c.value]
+            self.assertTrue(any("Privacidade" in t for t in textos))
+            caixa = next(c for c in arvore(page.controls[-1])
+                         if isinstance(c, ft.Checkbox))
+            caixa.value = True
+            caixa.on_change(type("E", (), {"control": caixa})())
+            botao = next(c for c in arvore(page.controls[-1])
+                         if isinstance(c, ft.FilledButton))
+            botao.on_click(None)
+            # Aceitou: agora o onboarding, ainda sem barra visível.
             self.assertFalse(page.navigation_bar.visible)
 
 
