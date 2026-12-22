@@ -61,6 +61,19 @@ sozinho na primeira vez):
 
 O APK sai em `build/apk/`.
 
+## Testes
+
+A suíte valida o banco SQLite (tarefas, notas, flashcards, calendário,
+Pomodoro/tempo focado, configurações) e as ferramentas MCP/chat de IA
+sem chamar API real. Roda no GitHub Actions em todo push e pull request
+(workflow `Testes`) — PR só deve ser aceito com os testes verdes.
+
+Rodar localmente:
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+```
+
 ## Estrutura
 
 ```
